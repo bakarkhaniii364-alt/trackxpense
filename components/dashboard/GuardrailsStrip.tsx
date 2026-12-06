@@ -84,13 +84,13 @@ export const GuardrailsStrip: React.FC<GuardrailsStripProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3">
         {/* 1. Daily Safe Limit */}
-        <LayerCard className="px-4 py-3.5 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-medium text-[var(--text-muted)] flex items-center gap-1.5">
-              <ShieldCheck size={14} strokeWidth={1.5} />
-              Daily safe limit
+        <LayerCard className="px-3 py-2.5 sm:px-4 sm:py-3.5 flex flex-col justify-between gap-1.5 sm:gap-2">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] sm:text-[11.5px] font-medium text-[var(--text-muted)] flex items-center gap-1 truncate">
+              <ShieldCheck size={13} strokeWidth={1.5} className="shrink-0" />
+              <span className="truncate">Daily safe limit</span>
             </span>
             <button
               type="button"
@@ -98,44 +98,44 @@ export const GuardrailsStrip: React.FC<GuardrailsStripProps> = ({
                 setFallbackDate(data.settings?.fallbackHorizonDate || '');
                 setIsHorizonModalOpen(true);
               }}
-              className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+              className="text-[10.5px] sm:text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-0.5 cursor-pointer shrink-0"
               title="Set fallback target date when no payday is scheduled"
             >
-              <CalendarBlank size={12} strokeWidth={1.5} />
+              <CalendarBlank size={11} strokeWidth={1.5} />
               <span>{safe.horizonDays}d</span>
             </button>
           </div>
           <div>
-            <div className="text-[19px] font-semibold font-mono text-[var(--text-primary)]">
+            <div className="text-[16px] sm:text-[19px] font-semibold font-mono text-[var(--text-primary)] leading-tight">
               {data.settings.privacyMode ? '••••' : formatMoney(safe.dailySafeLimit, currency)}
-              <span className="text-[11.5px] font-sans font-normal text-[var(--text-muted)]"> / day</span>
+              <span className="text-[10.5px] sm:text-[11.5px] font-sans font-normal text-[var(--text-muted)]">/d</span>
             </div>
-            <div className="text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
-              Pool {data.settings.privacyMode ? '••••' : formatMoney(safe.spendablePool, currency)} · {safe.horizonLabel}
+            <div className="text-[10.5px] sm:text-[11.5px] text-[var(--text-secondary)] truncate mt-0.5">
+              Pool {data.settings.privacyMode ? '••••' : formatMoney(safe.spendablePool, currency)}
             </div>
           </div>
         </LayerCard>
 
         {/* 2. Dual Runway (Lifestyle vs Survival) */}
-        <LayerCard className="px-4 py-3.5 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-medium text-[var(--text-muted)]">Dual runway</span>
+        <LayerCard className="px-3 py-2.5 sm:px-4 sm:py-3.5 flex flex-col justify-between gap-1.5 sm:gap-2">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] sm:text-[11.5px] font-medium text-[var(--text-muted)] truncate">Dual runway</span>
             {runway.isColdStart && (
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-                Cold-start ({runway.daysTracked}/14d)
+              <span className="text-[9.5px] sm:text-[10px] font-mono px-1 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)] shrink-0">
+                {runway.daysTracked}/14d
               </span>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-2 sm:gap-3">
             <div>
-              <span className="text-[10.5px] text-[var(--text-muted)] block">Lifestyle</span>
-              <span className="text-[17px] font-semibold font-mono text-[var(--text-primary)]">
+              <span className="text-[10px] sm:text-[10.5px] text-[var(--text-muted)] block">Lifestyle</span>
+              <span className="text-[15px] sm:text-[17px] font-semibold font-mono text-[var(--text-primary)] leading-tight">
                 {runway.lifestyleDays >= 365 ? '365+d' : `${runway.lifestyleDays}d`}
               </span>
             </div>
             <div>
-              <span className="text-[10.5px] text-[var(--text-muted)] block">Survival floor</span>
-              <span className="text-[17px] font-semibold font-mono text-[var(--status-success-fg)]">
+              <span className="text-[10px] sm:text-[10.5px] text-[var(--text-muted)] block">Survival</span>
+              <span className="text-[15px] sm:text-[17px] font-semibold font-mono text-[var(--status-success-fg)] leading-tight">
                 {runway.survivalDays >= 365 ? '365+d' : `${runway.survivalDays}d`}
               </span>
             </div>
@@ -143,8 +143,8 @@ export const GuardrailsStrip: React.FC<GuardrailsStripProps> = ({
         </LayerCard>
 
         {/* 3. Quick Cockpit Actions (Can I Afford This? + Tuition +1 Class) */}
-        <LayerCard className="px-4 py-3.5 flex flex-col justify-between gap-2">
-          <span className="text-[11.5px] font-medium text-[var(--text-muted)]">Quick guardrails</span>
+        <LayerCard className="col-span-2 md:col-span-1 px-3 py-2.5 sm:px-4 sm:py-3.5 flex flex-col justify-between gap-1.5 sm:gap-2">
+          <span className="text-[11px] sm:text-[11.5px] font-medium text-[var(--text-muted)]">Quick guardrails</span>
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
@@ -152,19 +152,19 @@ export const GuardrailsStrip: React.FC<GuardrailsStripProps> = ({
                 Haptics.light();
                 onOpenSimulator();
               }}
-              className="btn btn--outline h-[30px] px-3 text-[12px] flex-1"
+              className="btn btn--outline h-[28px] sm:h-[30px] px-2.5 sm:px-3 text-[11.5px] sm:text-[12px] flex-1"
             >
-              <Lightning size={13} strokeWidth={1.5} />
+              <Lightning size={12} strokeWidth={1.5} />
               <span>Can I afford this?</span>
             </button>
             {activeTuition && (
               <button
                 type="button"
                 onClick={handleQuickPlusClass}
-                className="btn btn--primary h-[30px] px-2.5 text-[12px] shrink-0"
+                className="btn btn--primary h-[28px] sm:h-[30px] px-2.5 text-[11.5px] sm:text-[12px] shrink-0"
                 title={`Log +1 class for ${activeTuition.name}`}
               >
-                <ChalkboardTeacher size={13} strokeWidth={1.5} />
+                <ChalkboardTeacher size={12} strokeWidth={1.5} />
                 <span>
                   +1 ({activeTuition.completedCount || 0}/{activeTuition.targetCount || 12})
                 </span>

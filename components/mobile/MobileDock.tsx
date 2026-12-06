@@ -33,7 +33,7 @@ export const MobileDock: React.FC<MobileDockProps> = ({
     (enableAi && currentView === 'control');
 
   const navItemClass = (active: boolean) =>
-    `flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[46px] py-1 rounded-[10px] transition-transform duration-100 ease-out active:scale-95 active:bg-[var(--bg-surface-hover)] cursor-pointer select-none ${
+    `flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[38px] py-0.5 rounded-[8px] transition-transform duration-100 ease-out active:scale-95 active:bg-[var(--bg-surface-hover)] cursor-pointer select-none ${
       active
         ? 'text-[var(--text-primary)]'
         : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
@@ -42,9 +42,9 @@ export const MobileDock: React.FC<MobileDockProps> = ({
   return (
     <nav
       aria-label="Mobile navigation"
-      className="flex-none w-full mobile-chrome-dock px-3 pb-[env(safe-area-inset-bottom,0px)] z-40 select-none"
+      className="flex-none w-full mobile-chrome-dock px-2 pb-[env(safe-area-inset-bottom,0px)] z-40 select-none"
     >
-      <div className="w-full max-w-2xl mx-auto h-[58px] flex items-center justify-between gap-1">
+      <div className="w-full max-w-2xl mx-auto h-[50px] flex items-center justify-between gap-0.5">
         {/* 1. Home */}
         <button
           type="button"
@@ -54,8 +54,8 @@ export const MobileDock: React.FC<MobileDockProps> = ({
           onClick={() => onSelectView('dashboard')}
           className={navItemClass(currentView === 'dashboard' && !isDrawerOpen)}
         >
-          <SquaresFour size={20} weight={currentView === 'dashboard' && !isDrawerOpen ? 'fill' : 'regular'} />
-          <span className="text-[10px] font-medium leading-none tracking-[0.01em]">Home</span>
+          <SquaresFour size={17} weight={currentView === 'dashboard' && !isDrawerOpen ? 'fill' : 'regular'} />
+          <span className="text-[9.5px] font-medium leading-none tracking-[0.01em]">Home</span>
         </button>
 
         {/* 2. Ledger */}
@@ -67,8 +67,8 @@ export const MobileDock: React.FC<MobileDockProps> = ({
           onClick={() => onSelectView('history')}
           className={navItemClass(currentView === 'history' && !isDrawerOpen)}
         >
-          <ClockCounterClockwise size={20} weight={currentView === 'history' && !isDrawerOpen ? 'bold' : 'regular'} />
-          <span className="text-[10px] font-medium leading-none tracking-[0.01em]">Ledger</span>
+          <ClockCounterClockwise size={17} weight={currentView === 'history' && !isDrawerOpen ? 'bold' : 'regular'} />
+          <span className="text-[9.5px] font-medium leading-none tracking-[0.01em]">Ledger</span>
         </button>
 
         {/* 3. Center Quick Log */}
@@ -80,9 +80,9 @@ export const MobileDock: React.FC<MobileDockProps> = ({
             aria-label="Add transaction"
             title="Add transaction"
             style={{ padding: 0 }}
-            className="btn btn--primary btn--icon !w-[50px] !h-[42px] rounded-[10px] flex items-center justify-center cursor-pointer active:scale-95 transition-transform duration-100 ease-out"
+            className="btn btn--primary btn--icon !w-[40px] !h-[32px] rounded-[8px] flex items-center justify-center cursor-pointer active:scale-95 transition-transform duration-100 ease-out"
           >
-            <Plus size={19} weight="bold" className="shrink-0" />
+            <Plus size={16} weight="bold" className="shrink-0" />
           </button>
         </div>
 
@@ -96,8 +96,8 @@ export const MobileDock: React.FC<MobileDockProps> = ({
             onClick={() => onSelectView('rabbai')}
             className={navItemClass(currentView === 'rabbai' && !isDrawerOpen)}
           >
-            <AiStarIcon size={20} strokeWidth={1.6} />
-            <span className="text-[10px] font-medium leading-none tracking-[0.01em]">RabbAi</span>
+            <AiStarIcon size={17} strokeWidth={1.5} />
+            <span className="text-[9.5px] font-medium leading-none tracking-[0.01em]">RabbAi</span>
           </button>
         ) : (
           <button
@@ -108,8 +108,8 @@ export const MobileDock: React.FC<MobileDockProps> = ({
             onClick={() => onSelectView('control')}
             className={navItemClass(currentView === 'control' && !isDrawerOpen)}
           >
-            <Sliders size={20} weight={currentView === 'control' && !isDrawerOpen ? 'fill' : 'regular'} />
-            <span className="text-[10px] font-medium leading-none tracking-[0.01em]">Budgets</span>
+            <Sliders size={17} weight={currentView === 'control' && !isDrawerOpen ? 'fill' : 'regular'} />
+            <span className="text-[9.5px] font-medium leading-none tracking-[0.01em]">Budgets</span>
           </button>
         )}
 
@@ -122,8 +122,8 @@ export const MobileDock: React.FC<MobileDockProps> = ({
           onClick={onOpenDrawer}
           className={navItemClass(isMoreActive)}
         >
-          <List size={20} weight={isMoreActive ? 'bold' : 'regular'} />
-          <span className="text-[10px] font-medium leading-none tracking-[0.01em]">More</span>
+          <List size={17} weight={isMoreActive ? 'bold' : 'regular'} />
+          <span className="text-[9.5px] font-medium leading-none tracking-[0.01em]">More</span>
         </button>
       </div>
     </nav>

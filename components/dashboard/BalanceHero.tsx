@@ -78,7 +78,7 @@ export const BalanceHero: React.FC<BalanceHeroProps> = ({
         <LayerCard 
             onClick={handleCardClick}
             onDoubleClick={togglePrivacy} 
-            className={`w-full h-full min-h-[160px] sm:min-h-[175px] px-5 py-4 select-none cursor-pointer flex flex-col justify-between overflow-hidden text-[var(--text-primary)] ${className || ''}`}
+            className={`w-full h-full min-h-[124px] sm:min-h-[168px] px-3.5 py-3 sm:px-5 sm:py-4 select-none cursor-pointer flex flex-col justify-between overflow-hidden text-[var(--text-primary)] ${className || ''}`}
         >
             {/* Top Row: Eyebrow + Live Dot + Privacy Toggle */}
             <div className="flex items-center justify-between">
@@ -115,17 +115,17 @@ export const BalanceHero: React.FC<BalanceHeroProps> = ({
                 </div>
             </div>
 
-            {/* Center: Big Metric Readout (28-32px per Kumo specification, font-semibold) */}
-            <div className="my-auto py-2">
-                <h1 className="text-[28px] sm:text-[30px] font-semibold text-[var(--text-primary)] font-mono">
+            {/* Center: Big Metric Readout (compact on phone, 30px on desktop) */}
+            <div className="my-auto py-1.5 sm:py-2">
+                <h1 className="text-[24px] sm:text-[30px] leading-tight font-semibold text-[var(--text-primary)] font-mono">
                     {!data.settings.privacyMode ? formatMoney(balance, walletSymbol) : '•••• ••••'}
                 </h1>
             </div>
 
             {/* Bottom: Key-Value Sub-Readouts separated by a 1px hairline */}
             {currentWallet?.type !== 'GOAL' ? (
-                <div className="pt-3 border-t border-[var(--border-default)] flex items-center justify-between text-[12px]">
-                    <div className="flex items-center gap-5">
+                <div className="pt-2.5 sm:pt-3 border-t border-[var(--border-default)] flex items-center justify-between text-[11.5px] sm:text-[12px]">
+                    <div className="flex items-center gap-4 sm:gap-5">
                         <div 
                             onClick={(e) => { e.stopPropagation(); onAddTransactionRequest(TransactionType.INCOME); }}
                             className="cursor-pointer hover:opacity-80"

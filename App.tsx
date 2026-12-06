@@ -1305,37 +1305,37 @@ export default function App() {
       )}
       
       <div className="flex-1 min-w-0 min-h-0 w-full max-w-full flex flex-col overflow-hidden overflow-x-hidden h-full relative z-10">
-        {/* Header - Mobile (Translucent Apple Chrome) */}
+        {/* Header - Mobile (Compact Translucent Chrome) */}
         {!isDesktop && (
-          <header className={`flex-none pt-[calc(env(safe-area-inset-top,0px)+6px)] pb-2 px-3.5 z-40 select-none ${
+          <header className={`flex-none pt-[calc(env(safe-area-inset-top,0px)+4px)] pb-1.5 px-3 z-40 select-none ${
             view === 'rabbai'
               ? 'bg-[var(--bg-page)] border-b border-transparent'
               : 'mobile-chrome-header'
           }`}>
-            <div className="flex items-center justify-between gap-2 w-full max-w-2xl mx-auto min-h-[44px]">
+            <div className="flex items-center justify-between gap-2 w-full max-w-2xl mx-auto min-h-[38px]">
               {view === 'rabbai' ? (
                 <>
                   {/* Left: Back button + History dropdown */}
-                  <div className="flex items-center gap-1 min-w-0">
+                  <div className="flex items-center gap-0.5 min-w-0">
                     <button
                       type="button"
                       onPointerDown={() => Haptics.light()}
                       onClick={() => {
                         requestViewChange('dashboard');
                       }}
-                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
+                      className="w-8 h-8 flex items-center justify-center rounded-[7px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
                       title="Back to Home"
                     >
-                      <ChevronLeft size={19} strokeWidth={1.5} />
+                      <ChevronLeft size={16} strokeWidth={1.5} />
                     </button>
                     <div ref={rabbaiDropdownRef} className="relative">
                       <button
                         type="button"
                         onClick={() => setIsRabbaiConvDropdownOpen(!isRabbaiConvDropdownOpen)}
-                        className="flex items-center gap-1 text-[13px] font-medium text-[var(--text-primary)] min-h-[44px] px-2 rounded-[8px] active:scale-[0.98] active:bg-[var(--bg-surface-hover)] cursor-pointer transition-transform duration-100 ease-out"
+                        className="flex items-center gap-1 text-[13px] font-medium text-[var(--text-primary)] h-8 px-2 rounded-[7px] active:scale-[0.98] active:bg-[var(--bg-surface-hover)] cursor-pointer transition-transform duration-100 ease-out"
                       >
                         <span className="truncate max-w-[170px]">{activeRabbAiConv?.title || 'New conversation'}</span>
-                        <ChevronDown size={12} className="text-[var(--text-muted)] shrink-0 stroke-[1.5px]" />
+                        <ChevronDown size={11} className="text-[var(--text-muted)] shrink-0 stroke-[1.5px]" />
                       </button>
 
                       {/* Dropdown Popover (History Only) */}
@@ -1388,25 +1388,25 @@ export default function App() {
                       type="button"
                       onPointerDown={() => Haptics.light()}
                       onClick={handleCreateNewRabbAiConversation}
-                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
+                      className="w-8 h-8 flex items-center justify-center rounded-[7px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
                       title="New conversation"
                     >
-                      <NotePencil size={18} strokeWidth={1.5} />
+                      <NotePencil size={16} strokeWidth={1.5} />
                     </button>
                     <button
                       type="button"
                       onPointerDown={() => Haptics.light()}
                       onClick={() => requestViewChange('dashboard')}
-                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
+                      className="w-8 h-8 flex items-center justify-center rounded-[7px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
                       title="Close RabbAi"
                     >
-                      <X size={18} strokeWidth={1.5} />
+                      <X size={16} strokeWidth={1.5} />
                     </button>
                   </div>
                 </>
               ) : (
                 <>
-                  {/* Left: Wallet Switcher (Sidebar drawer removed on mobile in favor of bottom dock + More sheet) */}
+                  {/* Left: Wallet Switcher */}
                   <div className="flex items-center gap-1 min-w-0">
                     <button 
                       type="button"
@@ -1415,14 +1415,14 @@ export default function App() {
                         setWalletSearchQuery('');
                         setIsWalletModalOpen(true);
                       }} 
-                      className="flex items-center gap-1.5 text-[13.5px] font-medium text-[var(--text-primary)] hover:text-[var(--text-secondary)] active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer min-h-[44px] px-2 -ml-1 rounded-[8px]"
+                      className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] hover:text-[var(--text-secondary)] active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer h-8 px-2 -ml-1 rounded-[7px]"
                       title="Switch wallet"
                     >
-                      <WalletIcon size={16} strokeWidth={1.5} className="text-[var(--text-secondary)] shrink-0" />
+                      <WalletIcon size={15} strokeWidth={1.5} className="text-[var(--text-secondary)] shrink-0" />
                       <span className="truncate max-w-[160px]">
                         {data.wallets.find(w => w.id === data.currentWalletId)?.name || 'Wallet'}
                       </span>
-                      <ChevronDown size={12} className="text-[var(--text-muted)] shrink-0 stroke-[1.5px]" />
+                      <ChevronDown size={11} className="text-[var(--text-muted)] shrink-0 stroke-[1.5px]" />
                     </button>
                   </div>
 
@@ -1435,10 +1435,10 @@ export default function App() {
                         onClick={() => {
                           requestViewChange('rabbai');
                         }}
-                        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
+                        className="w-8 h-8 flex items-center justify-center rounded-[7px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
                         title="Open RabbAi Assistant"
                       >
-                        <AiStarIcon size={18} strokeWidth={1.5} />
+                        <AiStarIcon size={16} strokeWidth={1.5} />
                       </button>
                     )}
 
@@ -1448,10 +1448,10 @@ export default function App() {
                       onClick={() => {
                         setIsCommandPaletteOpen(true);
                       }}
-                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
+                      className="w-8 h-8 flex items-center justify-center rounded-[7px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
                       title="Quick search (Ctrl+K)"
                     >
-                      <Search size={18} strokeWidth={1.5} />
+                      <Search size={16} strokeWidth={1.5} />
                     </button>
                   </div>
                 </>

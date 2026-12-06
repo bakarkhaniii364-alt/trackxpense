@@ -1262,15 +1262,11 @@ button, [role="button"], .tab, .tab-underline, .drag-handle {
   -webkit-touch-callout: none;
 }
 
-/* Prevent iOS Safari auto-zoom on coarse pointers without disabling pinch-to-zoom */
+/* Keep mobile inputs and pagination crisp at TrackXpense's 13px–14px scale */
 @media (pointer: coarse) {
-  input, textarea, select {
-    font-size: 16px !important;
-  }
-
   .pager-btn {
-    width: 38px;
-    height: 38px;
+    width: 32px;
+    height: 32px;
   }
 }
 

@@ -386,7 +386,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-4 animate-in fade-in duration-300">
+    <div className="space-y-3 pb-3 animate-in fade-in duration-300">
       <input
         type="file"
         ref={fileInputRef}
@@ -396,8 +396,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
       />
 
       {/* 1. Calm Greeting + Compact Single-Line Quick Bar */}
-      <div className="space-y-3 pt-1.5">
-        <h1 className="text-[22px] sm:text-[26px] leading-[1.2] tracking-[-0.02em] font-medium text-[var(--text-primary)] text-center px-0.5">
+      <div className="space-y-2.5 pt-0.5">
+        <h1 className="text-[18px] sm:text-[22px] leading-[1.2] tracking-[-0.015em] font-medium text-[var(--text-primary)] text-center px-0.5">
           {greeting}
         </h1>
 
@@ -406,20 +406,20 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
             <img
               src={selectedReceipt}
               alt="Receipt preview"
-              className="w-12 h-12 object-cover rounded-[6px] border border-[var(--border-default)]"
+              className="w-11 h-11 object-cover rounded-[6px] border border-[var(--border-default)]"
             />
             <button
               type="button"
               onClick={() => setSelectedReceipt(null)}
               aria-label="Remove receipt"
-              className="absolute -top-2 -right-2 w-6 h-6 bg-black/90 rounded-full text-white flex items-center justify-center active:scale-90 transition-transform duration-100 ease-out cursor-pointer"
+              className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-black/90 rounded-full text-white flex items-center justify-center active:scale-90 transition-transform duration-100 ease-out cursor-pointer"
             >
-              <X size={12} />
+              <X size={10} />
             </button>
           </div>
         )}
 
-        <div className="flex items-center gap-1 min-h-[48px] pl-3 pr-1.5 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-default)] focus-within:border-[var(--border-active)] transition-colors">
+        <div className="flex items-center gap-1 h-[38px] pl-3 pr-1 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] focus-within:border-[var(--border-active)] transition-colors">
           <input
             type="text"
             enterKeyHint="send"
@@ -433,32 +433,32 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
             }}
             placeholder={
               data.settings?.enableAiParsing
-                ? 'Log "120 coffee" or ask RabbAi...'
+                ? 'Log "500tk lunch" or "+18k tuition"...'
                 : 'Type a quick note to log...'
             }
-            className="input-reset flex-1 min-w-0 bg-transparent text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+            className="input-reset flex-1 min-w-0 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="w-10 h-10 rounded-[8px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer shrink-0"
+            className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer shrink-0"
             title="Attach receipt"
             aria-label="Attach receipt"
           >
-            <Paperclip size={17} strokeWidth={1.5} />
+            <Paperclip size={15} strokeWidth={1.5} />
           </button>
 
           <button
             type="button"
             onClick={handleVoiceInput}
-            className={`w-10 h-10 rounded-[8px] flex items-center justify-center active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer shrink-0 ${
+            className={`w-7 h-7 rounded-[6px] flex items-center justify-center active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer shrink-0 ${
               isListening ? 'text-[var(--status-error-fg)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
             title="Voice input"
             aria-label="Voice input"
           >
-            <Microphone size={17} strokeWidth={1.5} />
+            <Microphone size={15} strokeWidth={1.5} />
           </button>
 
           <button
@@ -466,11 +466,11 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
             onClick={handleQuickSubmit}
             disabled={isAiLoading || (!commandText.trim() && !selectedReceipt)}
             style={{ padding: 0 }}
-            className="btn btn--primary btn--icon !w-[38px] !h-[38px] rounded-[8px] flex items-center justify-center shrink-0 disabled:opacity-35"
+            className="btn btn--primary btn--icon !w-[28px] !h-[28px] rounded-[6px] flex items-center justify-center shrink-0 disabled:opacity-35"
             title="Send"
             aria-label="Send"
           >
-            {isAiLoading ? <CoinFlipLoader size={14} /> : <ArrowUp size={16} weight="bold" className="shrink-0" />}
+            {isAiLoading ? <CoinFlipLoader size={13} /> : <ArrowUp size={13} weight="bold" className="shrink-0" />}
           </button>
         </div>
 
@@ -584,9 +584,9 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
           onClick={() => {
             onAddTransactionRequest(TransactionType.EXPENSE);
           }}
-          className="h-[44px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out"
+          className="h-[34px] px-2 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out"
         >
-          <Plus size={14} className="text-[var(--status-error-fg)] shrink-0" />
+          <Plus size={13} className="text-[var(--status-error-fg)] shrink-0" />
           <span>Expense</span>
         </button>
 
@@ -596,9 +596,9 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
           onClick={() => {
             onAddTransactionRequest(TransactionType.INCOME);
           }}
-          className="h-[44px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out"
+          className="h-[34px] px-2 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out"
         >
-          <ArrowUpRight size={14} className="text-[var(--status-success-fg)] shrink-0" />
+          <ArrowUpRight size={13} className="text-[var(--status-success-fg)] shrink-0" />
           <span>Income</span>
         </button>
 
@@ -608,9 +608,9 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
           onClick={() => {
             setIsSimOpen(true);
           }}
-          className="h-[44px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out"
+          className="h-[34px] px-2 rounded-[7px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out"
         >
-          <Lightning size={14} className="text-[var(--status-warning-fg)] shrink-0" />
+          <Lightning size={13} className="text-[var(--status-warning-fg)] shrink-0" />
           <span>Simulate</span>
         </button>
       </div>
@@ -618,10 +618,10 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
       {/* 4. Horizontal Snap Carousel for Key Metrics */}
       <HorizontalScrollArea
         wrapperClassName="-mx-3.5"
-        className="px-3.5 scroll-pl-3.5 flex gap-2.5 snap-x snap-mandatory"
-        fadeWidth={32}
+        className="px-3.5 scroll-pl-3.5 flex gap-2 snap-x snap-mandatory"
+        fadeWidth={28}
       >
-        <div className="w-[74%] shrink-0 snap-start">
+        <div className="w-[66%] shrink-0 snap-start">
           <DailyBudget
             dailySpent={dailySpent}
             dailyLimit={dailyLimit}
@@ -633,30 +633,30 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
           />
         </div>
 
-        <div className="w-[74%] shrink-0 snap-start">
+        <div className="w-[66%] shrink-0 snap-start">
           <FinancialHealthScore data={data} />
         </div>
 
-        <div className="w-[74%] shrink-0 snap-start">
-          <LayerCard className="px-4 py-3.5 flex flex-col justify-between h-full">
+        <div className="w-[66%] shrink-0 snap-start">
+          <LayerCard className="px-3 py-2.5 flex flex-col justify-between h-full">
             <div>
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <span className="text-[12px] font-medium text-[var(--text-muted)]">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <span className="text-[11px] font-medium text-[var(--text-muted)]">
                   30-day outlook
                 </span>
-                <span className="text-[11px] font-mono text-[var(--text-secondary)]">
+                <span className="text-[10.5px] font-mono text-[var(--text-secondary)]">
                   {balance <= 0 ? '0d runway' : !isFinite(runwayDays) || runwayDays >= 365 ? '365+d runway' : `${runwayDays}d runway`}
                 </span>
               </div>
-              <div className="text-xl font-semibold text-[var(--text-primary)] font-mono">
+              <div className="text-[18px] font-semibold text-[var(--text-primary)] font-mono leading-tight">
                 {formatMoney(futureLiability, currency)}
               </div>
-              <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+              <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
                 Scheduled liabilities
               </div>
             </div>
-            <div className="pt-3">
-              <div className="h-1.5 w-full bg-[var(--bg-subtle)] rounded-full overflow-hidden mb-2">
+            <div className="pt-2.5">
+              <div className="h-1.5 w-full bg-[var(--bg-subtle)] rounded-full overflow-hidden mb-1.5">
                 <div
                   className="h-full bg-[var(--status-warning-fg)] rounded-full"
                   style={{
@@ -664,7 +664,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                   }}
                 />
               </div>
-              <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
                 <span>Balance impact</span>
                 <span className="font-mono text-[var(--text-primary)] font-medium">
                   {balance > 0 ? Math.round((futureLiability / balance) * 100) : futureLiability > 0 ? 100 : 0}%
@@ -674,24 +674,24 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
           </LayerCard>
         </div>
 
-        <div className="w-[74%] shrink-0 snap-start">
+        <div className="w-[66%] shrink-0 snap-start">
           <StreakDisplay data={data} />
         </div>
       </HorizontalScrollArea>
 
       {/* 5. Recent Activity Feed */}
-      <LayerCard className="px-4 py-3.5 space-y-2.5">
+      <LayerCard className="px-3.5 py-3 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-[14px] font-medium text-[var(--text-primary)]">
+          <span className="text-[13px] font-medium text-[var(--text-primary)]">
             Recent activity
           </span>
           <button
             type="button"
             onClick={() => setView('history')}
-            className="text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+            className="text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-0.5 cursor-pointer"
           >
             <span>View all</span>
-            <CaretRight size={12} />
+            <CaretRight size={11} />
           </button>
         </div>
 
@@ -702,13 +702,13 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                 key={tx.id}
                 type="button"
                 onClick={() => onEditTransaction(tx)}
-                className="w-full py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer active:opacity-75"
+                className="w-full py-2 flex items-center justify-between gap-2.5 text-left cursor-pointer active:opacity-75"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="text-[14px] text-[var(--text-primary)] truncate">
+                  <div className="text-[13px] text-[var(--text-primary)] truncate">
                     {tx.note || tx.category}
                   </div>
-                  <div className="text-[12px] text-[var(--text-muted)] flex items-center gap-1.5">
+                  <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
                     <span className="truncate">{tx.category}</span>
                     {tx.date && (
                       <>
@@ -719,7 +719,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                   </div>
                 </div>
                 <span
-                  className={`text-[14px] font-mono tabular-nums font-medium shrink-0 ${
+                  className={`text-[13px] font-mono tabular-nums font-medium shrink-0 ${
                     tx.type === TransactionType.INCOME
                       ? 'text-[var(--status-success-fg)]'
                       : 'text-[var(--text-primary)]'
@@ -732,8 +732,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
             ))}
           </div>
         ) : (
-          <div className="py-5 text-center text-[13px] text-[var(--text-muted)] flex flex-col items-center gap-2">
-            <ClockCounterClockwise size={18} strokeWidth={1.5} />
+          <div className="py-4 text-center text-[12px] text-[var(--text-muted)] flex flex-col items-center gap-1.5">
+            <ClockCounterClockwise size={16} strokeWidth={1.5} />
             <span>No transactions in this wallet yet.</span>
           </div>
         )}
