@@ -256,16 +256,63 @@ export default function App() {
   }, [isRabbaiConvDropdownOpen]);
 
   const [visualViewportHeight, setVisualViewportHeight] = useState<number | null>(null);
-  const isMobileKeyboardOpen = visualViewportHeight !== null && typeof window !== 'undefined' && (window.innerHeight - visualViewportHeight > 140);
+  const [isMobileInputFocused, setIsMobileInputFocused] = useState(false);
+  const baselineViewportHeightRef = useRef<number>(
+    typeof window !== 'undefined' ? window.innerHeight : 0
+  );
+  const lastViewportWidthRef = useRef<number>(
+    typeof window !== 'undefined' ? window.innerWidth : 0
+  );
+
+  const isMobileKeyboardOpen =
+    !isDesktop &&
+    (isMobileInputFocused ||
+      (visualViewportHeight !== null &&
+        typeof window !== 'undefined' &&
+        Math.max(window.innerHeight, baselineViewportHeightRef.current) - visualViewportHeight > 120));
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+
+    const isTextEntryElement = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.isContentEditable) return true;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA') return true;
+      if (tag === 'INPUT') {
+        const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
+        return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'hidden'].includes(type);
+      }
+      return false;
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      if (window.innerWidth < 768 && isTextEntryElement(e.target)) {
+        setIsMobileInputFocused(true);
+      }
+    };
+
+    const handleFocusOut = () => {
+      // Wait one tick so focus moving directly between two inputs doesn't flicker the dock
+      window.setTimeout(() => {
+        if (!isTextEntryElement(document.activeElement)) {
+          setIsMobileInputFocused(false);
+        }
+      }, 60);
+    };
 
     const handleVisualViewportChange = () => {
       const vv = window.visualViewport;
       if (!vv) return;
 
       if (window.innerWidth < 768) {
+        // Reset baseline on orientation/width change, or expand baseline when keyboard closes
+        if (Math.abs(window.innerWidth - lastViewportWidthRef.current) > 40) {
+          lastViewportWidthRef.current = window.innerWidth;
+          baselineViewportHeightRef.current = Math.max(window.innerHeight, vv.height);
+        } else if (!isTextEntryElement(document.activeElement) && vv.height > baselineViewportHeightRef.current) {
+          baselineViewportHeightRef.current = vv.height;
+        }
         setVisualViewportHeight(vv.height);
         // Prevent outer window and document scrolling when virtual keyboard opens
         if (window.scrollY !== 0) window.scrollTo(0, 0);
@@ -277,6 +324,7 @@ export default function App() {
         }
       } else {
         setVisualViewportHeight(null);
+        setIsMobileInputFocused(false);
       }
     };
 
@@ -288,12 +336,16 @@ export default function App() {
       }
     };
 
+    document.addEventListener('focusin', handleFocusIn, true);
+    document.addEventListener('focusout', handleFocusOut, true);
     window.visualViewport?.addEventListener('resize', handleVisualViewportChange);
     window.visualViewport?.addEventListener('scroll', handleVisualViewportChange);
     window.addEventListener('scroll', handleWindowScroll, { passive: true });
     handleVisualViewportChange();
 
     return () => {
+      document.removeEventListener('focusin', handleFocusIn, true);
+      document.removeEventListener('focusout', handleFocusOut, true);
       window.visualViewport?.removeEventListener('resize', handleVisualViewportChange);
       window.visualViewport?.removeEventListener('scroll', handleVisualViewportChange);
       window.removeEventListener('scroll', handleWindowScroll);
@@ -1870,8 +1922,8 @@ export default function App() {
           </ErrorBoundary>
         </main>
 
-        {/* Thumb-Zone Mobile Bottom Navigation (stays accessible in RabbAi too, hides only when software keyboard is open) */}
-        {!isDesktop && !isMobileKeyboardOpen && (
+        {/* Thumb-Zone Mobile Bottom Navigation (hidden in focused RabbAi chat & whenever the software keyboard is open) */}
+        {!isDesktop && view !== 'rabbai' && !isMobileKeyboardOpen && (
           <MobileDock
             currentView={view}
             enableAi={Boolean(data.settings?.enableAiParsing)}
