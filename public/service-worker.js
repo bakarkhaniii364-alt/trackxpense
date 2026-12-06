@@ -1,4 +1,4 @@
-const CACHE_NAME = 'trackxpense-v2';
+const CACHE_NAME = 'trackxpense-v3';
 const ASSETS = [
   '/',
   '/index.html',
@@ -12,8 +12,8 @@ const isDevelopment =
   self.location.hostname.startsWith('192.168.');
 
 self.addEventListener('install', (event) => {
+  self.skipWaiting();
   if (isDevelopment) {
-    self.skipWaiting();
     return;
   }
   event.waitUntil(
@@ -29,10 +29,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML pages
+  // Network-first (no HTTP cache) for HTML pages so new deployments always load fresh bundles
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request)
+      fetch(event.request, { cache: 'no-cache' })
         .then((response) => {
           return caches.open(CACHE_NAME).then((cache) => {
             cache.put(event.request, response.clone());
