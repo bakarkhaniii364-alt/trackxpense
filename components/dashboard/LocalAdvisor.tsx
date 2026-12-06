@@ -27,8 +27,11 @@ export const LocalAdvisor: React.FC<LocalAdvisorProps> = ({ data, formatMoney })
         const balance = totalIncome - totalExpense;
 
         const todayStr = new Date().toISOString().split('T')[0];
-        const todayExpenses = expenses.filter(t => t.date.startsWith(todayStr));
-        const todaySpent = todayExpenses.reduce((s, t) => s + t.amount, 0);
+        const excludedEventIds = PredictiveEngine.getExcludedEventIds(data);
+        const todayExpenses = expenses.filter(
+            t => t.date.startsWith(todayStr) && (!t.eventId || !excludedEventIds.has(t.eventId))
+        );
+        const todaySpent = PredictiveEngine.getDailyBaselineSpent(data, todayStr);
 
         // 1. Daily pace / budget check
         const dailyGoal = data.profile.dailyGoal || 0;

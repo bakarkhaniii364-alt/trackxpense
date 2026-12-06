@@ -14,9 +14,11 @@ import {
 import { ResponsiveContainer, AreaChart, Area, XAxis, Tooltip } from 'recharts';
 import { AppData, Transaction, TransactionType, Wallet } from '../../types';
 import { PredictiveEngine } from '../../services/PredictiveEngine';
+import { LedgerEngine } from '../../services/LedgerEngine';
 import { sendRabbAiImageMessage, sendRabbAiTextMessage, RabbAiMessage } from '../../services/rabbAiService';
 import { getDashboardGreeting } from '../../utils/greetings';
 import { resolveTransactionTimestamp } from '../../utils/formatters';
+import { parseQuickLogInput } from '../../utils/quickLogParser';
 import { ExchangeRateService } from '../../services/ExchangeRateService';
 import { Haptics } from '../../services/haptics';
 import { LayerCard } from '../shared/LayerCard';
@@ -31,6 +33,8 @@ import { StreakDisplay } from '../dashboard/StreakDisplay';
 import { LocalAdvisor } from '../dashboard/LocalAdvisor';
 import { BudgetAlerts } from '../dashboard/BudgetAlerts';
 import { SimulationModule } from '../dashboard/SimulationModule';
+import { GuardrailsStrip } from '../dashboard/GuardrailsStrip';
+import { ActiveEventBanner } from '../events/ActiveEventBanner';
 
 interface MobileDashboardProps {
   data: AppData;
@@ -42,6 +46,7 @@ interface MobileDashboardProps {
   onDeleteTemplate?: (id: string) => void;
   onAddTransaction?: (t: any) => void;
   onOpenRabbAi?: (query: { text: string; image?: string }) => void;
+  onOpenEvents?: (eventId?: string) => void;
 }
 
 export const MobileDashboard: React.FC<MobileDashboardProps> = ({
@@ -52,12 +57,25 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
   onAddTransactionRequest,
   onEditTransaction,
   onAddTransaction,
-  onOpenRabbAi
+  onOpenRabbAi,
+  onOpenEvents
 }) => {
   const [commandText, setCommandText] = useState('');
   const [selectedReceipt, setSelectedReceipt] = useState<string | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [aiFeedback, setAiFeedback] = useState<{
+    text: string;
+    promptText?: string;
+    loggedItems?: Array<{
+      amount: number;
+      category: string;
+      description: string;
+      type: TransactionType;
+    }>;
+    isLogged?: boolean;
+    loggedIds?: string[];
+  } | null>(null);
   const [isSimOpen, setIsSimOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [dateRange, setDateRange] = useState<DateRange>(() => {
@@ -86,13 +104,10 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
     [data.transactions, data.currentWalletId, data.settings.privacyMode]
   );
 
-  const totalIncome = walletTransactions
-    .filter(t => t.type === TransactionType.INCOME)
-    .reduce((s, t) => s + t.amount, 0);
-  const totalExpense = walletTransactions
-    .filter(t => t.type === TransactionType.EXPENSE)
-    .reduce((s, t) => s + t.amount, 0);
-  const balance = totalIncome - totalExpense;
+  const walletTotals = LedgerEngine.getWalletTotals(walletTransactions, data.currentWalletId);
+  const totalIncome = walletTotals.income;
+  const totalExpense = walletTotals.expense;
+  const balance = walletTotals.balance;
 
   const adjustedBalance = PredictiveEngine.getAdjustedBalance(data, balance);
   const runwayDays = PredictiveEngine.getRunwayDays(data, balance);
@@ -101,9 +116,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
     currentWallet?.type === 'GOAL' ? Math.min((balance / (currentWallet.targetAmount || 1)) * 100, 100) : 0;
 
   const today = new Date().toISOString().split('T')[0];
-  const dailySpent = walletTransactions
-    .filter(t => t.type === TransactionType.EXPENSE && t.date.startsWith(today))
-    .reduce((sum, t) => sum + t.amount, 0);
+  const dailySpent = PredictiveEngine.getDailyBaselineSpent(data, today);
   const dailyLimit = data.profile.dailyGoal || 0;
   const dailyProgress = dailyLimit > 0 ? Math.min((dailySpent / dailyLimit) * 100, 100) : 0;
   const isOverBudget = dailyLimit > 0 && dailySpent > dailyLimit;
@@ -227,44 +240,138 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
     const receipt = selectedReceipt;
     if (!text && !receipt) return;
     Haptics.light();
+    setCommandText('');
+    setSelectedReceipt(null);
+
+    const logLocalQuickItems = (parsed: ReturnType<typeof parseQuickLogInput>) => {
+      if (!parsed || parsed.items.length === 0) return false;
+      const walletId = data.currentWalletId || data.wallets?.[0]?.id || 'default';
+      const loggedIds: string[] = [];
+      const newTransactions: Transaction[] = [];
+      for (const item of parsed.items) {
+        const txId = crypto.randomUUID();
+        loggedIds.push(txId);
+        const newTx: Transaction = {
+          id: txId,
+          amount: item.amount,
+          type: item.type,
+          category: item.category,
+          date: resolveTransactionTimestamp(),
+          note: item.description,
+          walletId: item.walletId || walletId,
+          ...(item.eventId ? { eventId: item.eventId } : {}),
+          ...(item.tags && item.tags.length > 0 ? { tags: item.tags } : {})
+        };
+        newTransactions.push(newTx);
+        if (onAddTransaction) {
+          onAddTransaction(newTx);
+        }
+      }
+      if (!onAddTransaction && newTransactions.length > 0) {
+        updateData({ transactions: [...newTransactions.reverse(), ...data.transactions] });
+      }
+      const eventSuffix = parsed.matchedEventName ? ` in ${parsed.matchedEventName}` : '';
+      const summaryText =
+        parsed.items.length === 1
+          ? `Logged ${parsed.items[0].description} (${formatMoney(parsed.items[0].amount, currency)}) under ${parsed.items[0].category}${eventSuffix}.`
+          : `Logged ${parsed.items.length} items totaling ${formatMoney(parsed.totalAmount, currency)}${eventSuffix}.`;
+      setAiFeedback({
+        text: summaryText,
+        promptText: text,
+        loggedItems: parsed.items,
+        isLogged: true,
+        loggedIds
+      });
+      return true;
+    };
 
     if (!data.settings?.enableAiParsing) {
+      if (!receipt && text && logLocalQuickItems(parseQuickLogInput(text, data))) {
+        return;
+      }
       onAddTransactionRequest(TransactionType.EXPENSE, text ? { note: text } : undefined);
-      setCommandText('');
       return;
     }
 
-    if (onOpenRabbAi) {
-      onOpenRabbAi({ text, image: receipt || undefined });
-      setCommandText('');
-      setSelectedReceipt(null);
-      return;
-    }
-
+    // AI enabled: smartly log & respond inline with RabbAi (never hijacks user to chatbot)
     setIsAiLoading(true);
+    setAiFeedback(null);
     try {
       const aiMsg: RabbAiMessage = receipt
         ? await sendRabbAiImageMessage(receipt, text, data)
         : await sendRabbAiTextMessage(text, [], data);
 
-      if (aiMsg.extractedTransaction && aiMsg.extractedTransaction.isLogged) {
-        const ext = aiMsg.extractedTransaction;
+      const rawExtracted =
+        aiMsg.extractedTransactions && aiMsg.extractedTransactions.length > 0
+          ? aiMsg.extractedTransactions
+          : aiMsg.extractedTransaction
+            ? [aiMsg.extractedTransaction]
+            : [];
+
+      const toLog = rawExtracted.filter(item => item && item.amount > 0 && item.isLogged !== false);
+      const extractedTags = Array.from(text.matchAll(/#([a-zA-Z0-9_-]+)/g))
+        .map(m => m[1].trim().toLowerCase())
+        .filter((v, i, arr) => v && arr.indexOf(v) === i);
+      const activeEvent = (data.events || []).find(ev => ev.isActive);
+      const walletId = data.currentWalletId || data.wallets?.[0]?.id || 'default';
+
+      const loggedIds: string[] = [];
+      const newTransactions: Transaction[] = [];
+
+      for (const ext of toLog) {
+        const txId = crypto.randomUUID();
+        loggedIds.push(txId);
         const newTx: Transaction = {
-          id: crypto.randomUUID(),
+          id: txId,
           amount: ext.amount,
           type: ext.type,
           category: ext.category,
-          date: resolveTransactionTimestamp(ext.date),
+          date: resolveTransactionTimestamp(ext.date || undefined),
           note: ext.description,
-          walletId: data.currentWalletId || data.wallets?.[0]?.id || 'default'
+          walletId,
+          ...(ext.type === TransactionType.EXPENSE && (ext.eventId || activeEvent?.id)
+            ? { eventId: ext.eventId || activeEvent?.id }
+            : {}),
+          ...((ext.tags && ext.tags.length > 0) || extractedTags.length > 0
+            ? { tags: Array.from(new Set([...(ext.tags || []), ...extractedTags])) }
+            : {})
         };
+        newTransactions.push(newTx);
         if (onAddTransaction) onAddTransaction(newTx);
-        else updateData({ transactions: [newTx, ...data.transactions] });
       }
-      setCommandText('');
-      setSelectedReceipt(null);
+
+      if (!onAddTransaction && newTransactions.length > 0) {
+        updateData({ transactions: [...newTransactions.reverse(), ...data.transactions] });
+      }
+
+      setAiFeedback({
+        text: aiMsg.text,
+        promptText: text,
+        loggedItems: toLog.length > 0 ? toLog : undefined,
+        isLogged: toLog.length > 0,
+        loggedIds: loggedIds.length > 0 ? loggedIds : undefined
+      });
+    } catch {
+      if (!receipt && text && logLocalQuickItems(parseQuickLogInput(text, data))) {
+        return;
+      }
+      setAiFeedback({
+        text: 'Could not reach RabbAi. Please try again or log manually.',
+        promptText: text
+      });
     } finally {
       setIsAiLoading(false);
+    }
+  };
+
+  const handleUndoLog = () => {
+    Haptics.light();
+    const idsToRemove = new Set<string>(aiFeedback?.loggedIds || []);
+    if (idsToRemove.size > 0) {
+      updateData({
+        transactions: data.transactions.filter(t => !idsToRemove.has(t.id))
+      });
+      setAiFeedback(prev => (prev ? { ...prev, isLogged: false } : null));
     }
   };
 
@@ -290,7 +397,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
 
       {/* 1. Calm Greeting + Compact Single-Line Quick Bar */}
       <div className="space-y-3 pt-1.5">
-        <h1 className="text-[22px] sm:text-[26px] leading-[28px] font-medium text-[var(--text-primary)] text-center px-0.5">
+        <h1 className="text-[22px] sm:text-[26px] leading-[1.2] tracking-[-0.02em] font-medium text-[var(--text-primary)] text-center px-0.5">
           {greeting}
         </h1>
 
@@ -304,16 +411,18 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
             <button
               type="button"
               onClick={() => setSelectedReceipt(null)}
-              className="absolute -top-1.5 -right-1.5 w-4 h-4 bg-black/90 rounded-full text-white flex items-center justify-center cursor-pointer"
+              aria-label="Remove receipt"
+              className="absolute -top-2 -right-2 w-6 h-6 bg-black/90 rounded-full text-white flex items-center justify-center active:scale-90 transition-transform duration-100 ease-out cursor-pointer"
             >
-              <X size={10} />
+              <X size={12} />
             </button>
           </div>
         )}
 
-        <div className="flex items-center gap-1.5 h-[44px] pl-3 pr-1.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] focus-within:border-[var(--border-active)] transition-colors">
+        <div className="flex items-center gap-1 min-h-[48px] pl-3 pr-1.5 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-default)] focus-within:border-[var(--border-active)] transition-colors">
           <input
             type="text"
+            enterKeyHint="send"
             value={commandText}
             onChange={e => setCommandText(e.target.value)}
             onKeyDown={e => {
@@ -327,27 +436,29 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                 ? 'Log "120 coffee" or ask RabbAi...'
                 : 'Type a quick note to log...'
             }
-            className="input-reset flex-1 min-w-0 bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+            className="input-reset flex-1 min-w-0 bg-transparent text-[15px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
           />
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="w-8 h-8 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+            className="w-10 h-10 rounded-[8px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer shrink-0"
             title="Attach receipt"
+            aria-label="Attach receipt"
           >
-            <Paperclip size={16} strokeWidth={1.5} />
+            <Paperclip size={17} strokeWidth={1.5} />
           </button>
 
           <button
             type="button"
             onClick={handleVoiceInput}
-            className={`w-8 h-8 rounded-[6px] flex items-center justify-center cursor-pointer shrink-0 ${
+            className={`w-10 h-10 rounded-[8px] flex items-center justify-center active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer shrink-0 ${
               isListening ? 'text-[var(--status-error-fg)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
             title="Voice input"
+            aria-label="Voice input"
           >
-            <Microphone size={16} strokeWidth={1.5} />
+            <Microphone size={17} strokeWidth={1.5} />
           </button>
 
           <button
@@ -355,13 +466,91 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
             onClick={handleQuickSubmit}
             disabled={isAiLoading || (!commandText.trim() && !selectedReceipt)}
             style={{ padding: 0 }}
-            className="btn btn--primary btn--icon !w-[32px] !h-[32px] rounded-[6px] flex items-center justify-center shrink-0 disabled:opacity-35"
+            className="btn btn--primary btn--icon !w-[38px] !h-[38px] rounded-[8px] flex items-center justify-center shrink-0 disabled:opacity-35"
             title="Send"
+            aria-label="Send"
           >
-            {isAiLoading ? <CoinFlipLoader size={14} /> : <ArrowUp size={15} weight="bold" className="shrink-0" />}
+            {isAiLoading ? <CoinFlipLoader size={14} /> : <ArrowUp size={16} weight="bold" className="shrink-0" />}
           </button>
         </div>
+
+        {/* Inline RabbAi Smart Log Feedback (stays on Dashboard, never hijacks to chatbot) */}
+        {isAiLoading && (
+          <div className="p-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] flex items-center gap-2.5 text-[12px] text-[var(--text-secondary)] animate-in fade-in">
+            <CoinFlipLoader size={16} />
+            <span>RabbAi is logging...</span>
+          </div>
+        )}
+
+        {aiFeedback && !isAiLoading && (
+          <div className="p-3 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] space-y-2 animate-in fade-in">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-[12.5px] text-[var(--text-primary)] leading-relaxed">
+                {aiFeedback.text}
+              </p>
+              <button
+                type="button"
+                onClick={() => setAiFeedback(null)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-0.5 cursor-pointer shrink-0"
+              >
+                <X size={12} />
+              </button>
+            </div>
+            {aiFeedback.loggedItems && aiFeedback.loggedItems.length > 0 ? (
+              <div className="pt-2 border-t border-[var(--border-default)] flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {aiFeedback.loggedItems.map((item, idx) => (
+                    <span
+                      key={idx}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] bg-[var(--bg-subtle)] border border-[var(--border-default)]"
+                    >
+                      <span className={`font-mono font-semibold ${
+                        item.type === TransactionType.INCOME ? 'text-[var(--status-success-fg)]' : 'text-[var(--text-primary)]'
+                      }`}>
+                        {item.type === TransactionType.INCOME ? '+' : '-'}{formatMoney(item.amount, currency)}
+                      </span>
+                      <span className="text-[var(--text-muted)]">·</span>
+                      <span className="text-[var(--accent)] font-medium">{item.category}</span>
+                    </span>
+                  ))}
+                </div>
+                {aiFeedback.isLogged && (
+                  <div className="flex items-center gap-2 ml-auto">
+                    <span className="text-emerald-400 font-medium text-[11px]">✓ Recorded</span>
+                    <button
+                      type="button"
+                      onClick={handleUndoLog}
+                      className="text-[11px] text-[var(--text-muted)] hover:text-red-400 cursor-pointer"
+                    >
+                      Undo
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : onOpenRabbAi && aiFeedback.promptText ? (
+              <div className="pt-2 border-t border-[var(--border-default)] flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => onOpenRabbAi({ text: aiFeedback.promptText! })}
+                  className="text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Continue in RabbAi</span>
+                  <CaretRight size={11} strokeWidth={1.5} />
+                </button>
+              </div>
+            ) : null}
+          </div>
+        )}
       </div>
+
+      {/* Phase 1: Active Event / Day Mode Context Strip */}
+      <ActiveEventBanner
+        data={data}
+        updateData={updateData}
+        formatMoney={formatMoney}
+        currencySymbol={currency}
+        onOpenEvents={onOpenEvents || (() => setView('events'))}
+      />
 
       {/* 2. Hero Balance Card */}
       <BalanceHero
@@ -378,15 +567,24 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
         refreshing={isRefreshing}
       />
 
+      {/* 2b. Daily Guardrails Strip (Safe-to-Spend, Dual Runway, Quick Simulator & Tuition +1) */}
+      <GuardrailsStrip
+        data={data}
+        updateData={updateData}
+        formatMoney={formatMoney}
+        onOpenSimulator={() => setIsSimOpen(true)}
+        onNavigate={setView}
+      />
+
       {/* 3. Quick Action Pills */}
       <div className="grid grid-cols-3 gap-2">
         <button
           type="button"
+          onPointerDown={() => Haptics.light()}
           onClick={() => {
-            Haptics.light();
             onAddTransactionRequest(TransactionType.EXPENSE);
           }}
-          className="h-[38px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.98]"
+          className="h-[44px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out"
         >
           <Plus size={14} className="text-[var(--status-error-fg)] shrink-0" />
           <span>Expense</span>
@@ -394,11 +592,11 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
 
         <button
           type="button"
+          onPointerDown={() => Haptics.light()}
           onClick={() => {
-            Haptics.light();
             onAddTransactionRequest(TransactionType.INCOME);
           }}
-          className="h-[38px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.98]"
+          className="h-[44px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out"
         >
           <ArrowUpRight size={14} className="text-[var(--status-success-fg)] shrink-0" />
           <span>Income</span>
@@ -406,11 +604,11 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
 
         <button
           type="button"
+          onPointerDown={() => Haptics.light()}
           onClick={() => {
-            Haptics.light();
             setIsSimOpen(true);
           }}
-          className="h-[38px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.98]"
+          className="h-[44px] px-2.5 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center justify-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out"
         >
           <Lightning size={14} className="text-[var(--status-warning-fg)] shrink-0" />
           <span>Simulate</span>
@@ -540,114 +738,6 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
           </div>
         )}
       </LayerCard>
-
-      {/* 6. Spending Trend */}
-      <LayerCard className="px-4 py-3.5 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <span className="text-[12px] font-medium text-[var(--text-muted)] block">
-              Total spending
-            </span>
-            <div className="flex items-baseline gap-2">
-              <span className="text-xl font-semibold text-[var(--text-primary)] font-mono">
-                {formatMoney(timeframeExpense, currency)}
-              </span>
-              {deltaPercent > 0 && (
-                <span
-                  className={`inline-flex items-center text-[12px] font-mono ${
-                    isDeltaLower ? 'text-[var(--status-success-fg)]' : 'text-[var(--status-error-fg)]'
-                  }`}
-                >
-                  {isDeltaLower ? <ArrowDownRight size={13} /> : <ArrowUpRight size={13} />}
-                  {deltaPercent}%
-                </span>
-              )}
-            </div>
-          </div>
-
-          <CloudflareDateRangePicker
-            value={dateRange}
-            onChange={setDateRange}
-            onRefresh={() => {
-              setIsRefreshing(true);
-              setTimeout(() => setIsRefreshing(false), 500);
-            }}
-          />
-        </div>
-
-        <div className="h-[120px] w-full">
-          {timeframeExpense > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 5, right: 0, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="mobileSpendGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#F6821F" stopOpacity={0.28} />
-                    <stop offset="95%" stopColor="#F6821F" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="name" hide />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-strong)',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    color: 'var(--text-primary)'
-                  }}
-                  formatter={(val: any) => [formatMoney(Number(val) || 0, currency), 'Spent']}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="spent"
-                  stroke="#F6821F"
-                  strokeWidth={1.5}
-                  fill="url(#mobileSpendGrad)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          ) : (
-            <NoDataWave height={115} />
-          )}
-        </div>
-      </LayerCard>
-
-      {/* 7. Top Categories */}
-      {categoryTotals.length > 0 && (
-        <LayerCard className="px-4 py-3.5 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[14px] font-medium text-[var(--text-primary)]">
-              Category allocation
-            </span>
-            <span className="text-[12px] font-mono text-[var(--text-muted)]">
-              {categoryTotals.length} active
-            </span>
-          </div>
-          <div className="space-y-2.5">
-            {categoryTotals.slice(0, 4).map(cat => (
-              <div key={cat.id || cat.name} className="space-y-1">
-                <div className="flex justify-between text-[13px]">
-                  <span className="text-[var(--text-primary)] truncate">{cat.name}</span>
-                  <span className="font-mono text-[var(--text-secondary)]">
-                    {formatMoney(cat.amount, currency)} · {Math.round(cat.percent)}%
-                  </span>
-                </div>
-                <div className="h-1.5 w-full bg-[var(--bg-subtle)] rounded-full overflow-hidden">
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${Math.min(100, cat.percent)}%`,
-                      backgroundColor: cat.color || 'var(--accent-solid)'
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </LayerCard>
-      )}
-
-      {/* 8. Local Insights & Budget Alerts */}
-      <LocalAdvisor data={data} formatMoney={formatMoney} />
 
       {budgetAlerts.length > 0 && (
         <BudgetAlerts budgetAlerts={budgetAlerts} data={data} formatMoney={formatMoney} />

@@ -68,7 +68,6 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(({
   const activeClass = isActive ? 'is-active' : '';
 
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
-    Haptics.light();
     if (onClick) onClick(e);
   };
 
@@ -211,6 +210,65 @@ export const GlassSelect: React.FC<GlassSelectProps> = ({
       searchable={searchable}
       size="md"
     />
+  );
+};
+
+// --- Glass Text Input ---
+export interface GlassInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
+  leftIcon?: React.ReactNode;
+}
+
+export const GlassInput = React.forwardRef<HTMLInputElement, GlassInputProps>(
+  ({ leftIcon, className = '', ...props }, ref) => {
+    return (
+      <div className="relative flex items-center bg-[var(--field-bg)] border border-[var(--field-border)] focus-within:border-[var(--field-border-focus)] rounded-[6px] h-[36px] px-3 gap-2 transition-colors">
+        {leftIcon && <span className="text-[var(--text-muted)] shrink-0 inline-flex">{leftIcon}</span>}
+        <input
+          ref={ref}
+          className={`bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] w-full outline-none ${className}`}
+          {...props}
+        />
+      </div>
+    );
+  }
+);
+GlassInput.displayName = 'GlassInput';
+
+// --- Glass Currency / Numeric Input (No native spinners) ---
+export interface CurrencyInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'onChange'> {
+  currencySymbol: string;
+  value: string;
+  onChange: (val: string) => void;
+}
+
+export const CurrencyInput: React.FC<CurrencyInputProps> = ({
+  currencySymbol,
+  value,
+  onChange,
+  placeholder = '0',
+  className = '',
+  ...props
+}) => {
+  return (
+    <div className="relative flex items-center bg-[var(--field-bg)] border border-[var(--field-border)] focus-within:border-[var(--field-border-focus)] rounded-[6px] h-[36px] px-3 gap-2 transition-colors">
+      <span className="text-[12px] font-mono text-[var(--text-muted)] shrink-0 select-none">
+        {currencySymbol}
+      </span>
+      <input
+        type="text"
+        inputMode="decimal"
+        value={value}
+        placeholder={placeholder}
+        onChange={e => {
+          const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+          const parts = cleaned.split('.');
+          const normalized = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : cleaned;
+          onChange(normalized);
+        }}
+        className={`bg-transparent text-[13px] font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] w-full outline-none ${className}`}
+        {...props}
+      />
+    </div>
   );
 };
 

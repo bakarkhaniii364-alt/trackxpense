@@ -12,19 +12,21 @@ const DEFAULT_CATEGORIES: CategoryItem[] = [
     { id: 'cat_tuition', name: Category.TUITION, type: TransactionType.INCOME, color: '#8b7db5', isSystem: true },
     { id: 'cat_loan_in', name: Category.LOAN, type: TransactionType.INCOME, color: '#b5944e', isSystem: true },
     
-    { id: 'cat_break', name: Category.BREAKFAST, type: TransactionType.EXPENSE, color: '#b58b5e', isSystem: true },
-    { id: 'cat_lunch', name: Category.LUNCH, type: TransactionType.EXPENSE, color: '#b57a4e', isSystem: true },
-    { id: 'cat_dinner', name: Category.DINNER, type: TransactionType.EXPENSE, color: '#a5694e', isSystem: true },
-    { id: 'cat_fp', name: Category.FOOD_DELIVERY, type: TransactionType.EXPENSE, color: '#a56b6b', isSystem: true },
-    { id: 'cat_snack', name: Category.SNACKS, type: TransactionType.EXPENSE, color: '#b5a55e', isSystem: true },
-    { id: 'cat_loan_out', name: Category.LOAN_PAYMENT, type: TransactionType.EXPENSE, color: '#a56b6b', isSystem: true },
-    { id: 'cat_trans', name: Category.TRANSPORT, type: TransactionType.EXPENSE, color: '#6b9ab5', isSystem: true },
-    { id: 'cat_shop', name: Category.SHOPPING, type: TransactionType.EXPENSE, color: '#a56b8b', isSystem: true },
-    { id: 'cat_bill', name: Category.BILLS, type: TransactionType.EXPENSE, color: '#a59a4e', isSystem: true },
-    { id: 'cat_ent', name: Category.ENTERTAINMENT, type: TransactionType.EXPENSE, color: '#8b6ba5', isSystem: true },
-    { id: 'cat_health', name: Category.HEALTH, type: TransactionType.EXPENSE, color: '#5b9a7d', isSystem: true },
-    { id: 'cat_other', name: Category.OTHER, type: TransactionType.EXPENSE, color: '#7a8595', isSystem: true },
-    { id: 'cat_transfer', name: Category.TRANSFER, type: TransactionType.EXPENSE, color: '#5e6b7a', isSystem: true },
+    { id: 'cat_break', name: Category.BREAKFAST, type: TransactionType.EXPENSE, color: '#b58b5e', isSystem: true, isEssential: true },
+    { id: 'cat_lunch', name: Category.LUNCH, type: TransactionType.EXPENSE, color: '#b57a4e', isSystem: true, isEssential: true },
+    { id: 'cat_dinner', name: Category.DINNER, type: TransactionType.EXPENSE, color: '#a5694e', isSystem: true, isEssential: true },
+    { id: 'cat_fp', name: Category.FOOD_DELIVERY, type: TransactionType.EXPENSE, color: '#a56b6b', isSystem: true, isEssential: false },
+    { id: 'cat_snack', name: Category.SNACKS, type: TransactionType.EXPENSE, color: '#b5a55e', isSystem: true, isEssential: false },
+    { id: 'cat_loan_out', name: Category.LOAN_PAYMENT, type: TransactionType.EXPENSE, color: '#a56b6b', isSystem: true, isEssential: true },
+    { id: 'cat_trans', name: Category.TRANSPORT, type: TransactionType.EXPENSE, color: '#6b9ab5', isSystem: true, isEssential: true },
+    { id: 'cat_shop', name: Category.SHOPPING, type: TransactionType.EXPENSE, color: '#a56b8b', isSystem: true, isEssential: false },
+    { id: 'cat_bill', name: Category.BILLS, type: TransactionType.EXPENSE, color: '#a59a4e', isSystem: true, isEssential: true },
+    { id: 'cat_ent', name: Category.ENTERTAINMENT, type: TransactionType.EXPENSE, color: '#8b6ba5', isSystem: true, isEssential: false },
+    { id: 'cat_health', name: Category.HEALTH, type: TransactionType.EXPENSE, color: '#5b9a7d', isSystem: true, isEssential: true },
+    { id: 'cat_mfs_fees', name: Category.MFS_FEES, type: TransactionType.EXPENSE, color: '#8a8d93', isSystem: true, isEssential: false },
+    { id: 'cat_unaccounted', name: Category.UNACCOUNTED, type: TransactionType.EXPENSE, color: '#71717a', isSystem: true, isEssential: false },
+    { id: 'cat_other', name: Category.OTHER, type: TransactionType.EXPENSE, color: '#7a8595', isSystem: true, isEssential: false },
+    { id: 'cat_transfer', name: Category.TRANSFER, type: TransactionType.EXPENSE, color: '#5e6b7a', isSystem: true, isEssential: false },
 ];
 
 const LEGACY_MUTED_COLOR_MAP: Record<string, string> = {
@@ -46,7 +48,7 @@ const LEGACY_MUTED_COLOR_MAP: Record<string, string> = {
 };
 
 const DEFAULT_DATA: AppData = {
-  wallets: [{ id: 'main', name: 'Main Wallet', type: 'STANDARD', color: 'amber' }],
+  wallets: [{ id: 'main', name: 'Main Wallet', type: 'STANDARD', color: 'amber', includeInSpendable: true }],
   transactions: [],
   debts: [],
   categories: DEFAULT_CATEGORIES,
@@ -69,7 +71,12 @@ const DEFAULT_DATA: AppData = {
     hapticsEnabled: true,
     groqApiKey: '', // Key is managed server-side; not stored on client
     enableAiParsing: false,
-    keepLastMessageOnTop: true
+    keepLastMessageOnTop: true,
+    localOnlyMode: false,
+    autoDailySnapshots: true,
+    customAiBaseUrl: '',
+    customAiModel: '',
+    customAiApiKey: ''
   },
   profile: {
     name: 'User',
@@ -81,7 +88,11 @@ const DEFAULT_DATA: AppData = {
   balanceHistory: [],
   templates: [],
   streaks: {},
-  recurringRules: []
+  recurringRules: [],
+  events: [],
+  incomeStreams: [],
+  goalBuckets: [],
+  deletedTransactions: []
 };
 
 // --- IndexedDB Wrapper ---
@@ -142,6 +153,7 @@ export const getAppData = async (): Promise<AppData> => {
         const migratedWallets = rawWallets.map((w: any) => ({ 
             ...w, 
             type: w.type || 'STANDARD',
+            includeInSpendable: w.includeInSpendable !== undefined ? Boolean(w.includeInSpendable) : (w.type || 'STANDARD') !== 'GOAL',
             color: (!w.color || w.color === 'indigo') ? 'amber' : w.color
         }));
 
@@ -153,14 +165,37 @@ export const getAppData = async (): Promise<AppData> => {
             keepLastMessageOnTop: result.settings?.keepLastMessageOnTop !== undefined ? Boolean(result.settings.keepLastMessageOnTop) : true
         };
 
+        const ESSENTIAL_DEFAULTS = new Set<string>([
+          Category.BREAKFAST,
+          Category.LUNCH,
+          Category.DINNER,
+          Category.TRANSPORT,
+          Category.BILLS,
+          Category.HEALTH,
+          Category.LOAN_PAYMENT
+        ]);
+
+        const baseCategories: CategoryItem[] = (result.categories && result.categories.length > 0 ? result.categories : DEFAULT_CATEGORIES).map((c: any) => ({
+          ...c,
+          color: LEGACY_MUTED_COLOR_MAP[c.color] || c.color,
+          isEssential: c.isEssential !== undefined ? Boolean(c.isEssential) : ESSENTIAL_DEFAULTS.has(c.name)
+        }));
+
+        // Ensure MFS Fees & Unaccounted system categories exist for migrated accounts
+        for (const requiredCat of [
+          { id: 'cat_mfs_fees', name: Category.MFS_FEES, type: TransactionType.EXPENSE, color: '#8a8d93', isSystem: true, isEssential: false },
+          { id: 'cat_unaccounted', name: Category.UNACCOUNTED, type: TransactionType.EXPENSE, color: '#71717a', isSystem: true, isEssential: false }
+        ]) {
+          if (!baseCategories.some(c => c.name.toLowerCase() === requiredCat.name.toLowerCase())) {
+            baseCategories.push(requiredCat);
+          }
+        }
+
         const mergedData: AppData = {
           ...DEFAULT_DATA,
           ...result,
           wallets: migratedWallets,
-          categories: (result.categories && result.categories.length > 0 ? result.categories : DEFAULT_CATEGORIES).map((c: any) => ({
-            ...c,
-            color: LEGACY_MUTED_COLOR_MAP[c.color] || c.color
-          })),
+          categories: baseCategories,
           transactions: (result.transactions || []).map((t: any, idx: number) => ({
             ...t,
             id: t.id ? String(t.id) : `tx_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 7)}`
@@ -173,7 +208,11 @@ export const getAppData = async (): Promise<AppData> => {
           balanceHistory: result.balanceHistory || [],
           templates: result.templates || [],
           streaks: result.streaks || {},
-          recurringRules: result.recurringRules || []
+          recurringRules: result.recurringRules || [],
+          events: result.events || [],
+          incomeStreams: result.incomeStreams || [],
+          goalBuckets: result.goalBuckets || [],
+          deletedTransactions: result.deletedTransactions || []
         };
 
         if (isMigration || !result.wallets || !result.transactions || result.settings?.theme === 'indigo') {
@@ -202,6 +241,22 @@ export const saveAppData = async (data: AppData): Promise<void> => {
           }, // Only save settings for quick boot
           profile: data.profile 
       }));
+      // Mirror custom local AI endpoint config for GroqClient synchronous lookup
+      if (data.settings?.customAiBaseUrl?.trim()) {
+          localStorage.setItem('trackxpense_custom_ai_base_url', data.settings.customAiBaseUrl.trim());
+      } else {
+          localStorage.removeItem('trackxpense_custom_ai_base_url');
+      }
+      if (data.settings?.customAiModel?.trim()) {
+          localStorage.setItem('trackxpense_custom_ai_model', data.settings.customAiModel.trim());
+      } else {
+          localStorage.removeItem('trackxpense_custom_ai_model');
+      }
+      if (data.settings?.customAiApiKey?.trim()) {
+          localStorage.setItem('trackxpense_custom_ai_api_key', data.settings.customAiApiKey.trim());
+      } else {
+          localStorage.removeItem('trackxpense_custom_ai_api_key');
+      }
   } catch (e) {}
 
   try {

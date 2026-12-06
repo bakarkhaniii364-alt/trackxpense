@@ -54,7 +54,7 @@ export const HorizontalScrollArea: React.FC<HorizontalScrollAreaProps> = ({
       <div
         ref={scrollerRef}
         onScroll={updateScrollState}
-        className={`overflow-x-auto no-scrollbar ${className}`}
+        className={`overflow-x-auto overscroll-x-contain no-scrollbar ${className}`}
       >
         {children}
       </div>
@@ -67,8 +67,7 @@ export const HorizontalScrollArea: React.FC<HorizontalScrollAreaProps> = ({
         }`}
         style={{
           width: `${fadeWidth}px`,
-          background: `linear-gradient(to right, ${fadeColor} 12%, transparent 100%)`,
-          boxShadow: 'inset 14px 0 14px -12px rgba(0, 0, 0, 0.65)'
+          background: `linear-gradient(to right, ${fadeColor} 18%, transparent 100%)`
         }}
       />
 
@@ -80,8 +79,7 @@ export const HorizontalScrollArea: React.FC<HorizontalScrollAreaProps> = ({
         }`}
         style={{
           width: `${fadeWidth}px`,
-          background: `linear-gradient(to left, ${fadeColor} 12%, transparent 100%)`,
-          boxShadow: 'inset -14px 0 14px -12px rgba(0, 0, 0, 0.65)'
+          background: `linear-gradient(to left, ${fadeColor} 18%, transparent 100%)`
         }}
       />
     </div>

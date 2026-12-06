@@ -15,14 +15,14 @@ export interface AiStarIconProps extends React.SVGProps<SVGSVGElement> {
  */
 export const AiStarIcon: React.FC<AiStarIconProps> = ({
   size = 18,
-  strokeWidth = 1.5,
+  strokeWidth = 1.35,
   className = '',
   weight = 'regular',
   color = 'currentColor',
   ...props
 }) => {
   const isFilled = weight === 'fill';
-  const numericStroke = typeof strokeWidth === 'string' ? parseFloat(strokeWidth) || 1.5 : strokeWidth;
+  const numericStroke = typeof strokeWidth === 'string' ? parseFloat(strokeWidth) || 1.35 : strokeWidth;
 
   return (
     <svg

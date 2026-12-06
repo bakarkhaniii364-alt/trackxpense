@@ -30,7 +30,8 @@ import {
 } from '@phosphor-icons/react';
 import { Haptics } from '../../services/haptics';
 import { navigateTo } from '../../src/services/router';
-import { CURRENCIES } from '../shared/CommonUI';
+import { CURRENCIES, ToggleSwitch } from '../shared/CommonUI';
+import { DataSovereigntyPanel, LocalAiEndpointCard } from './DataSovereigntyPanel';
 import { supabase } from '../../services/supabase';
 import { saveAs } from 'file-saver';
 import Papa from 'papaparse';
@@ -1279,6 +1280,9 @@ export const ProfileSettings: React.FC<ProfileSettingsProps> = ({
                   <input type="file" ref={fileInputRef} onChange={handleImport} accept=".json" className="hidden" />
                 </div>
               </div>
+
+              {/* Phase 4: True Data Sovereignty (Encrypted .txvault, Local-Only Mode, Automated Snapshots) */}
+              <DataSovereigntyPanel data={data} updateData={updateData} />
             </div>
           </div>
 
@@ -1298,16 +1302,14 @@ export const ProfileSettings: React.FC<ProfileSettingsProps> = ({
                       AI Assistant
                     </span>
                     <div className="sm:hidden">
-                      <input
-                        type="checkbox"
+                      <ToggleSwitch
                         checked={Boolean(localSettings.enableAiParsing)}
-                        onChange={(e) => {
-                          const updated = { ...localSettings, enableAiParsing: e.target.checked };
+                        onChange={(checked) => {
+                          const updated = { ...localSettings, enableAiParsing: checked };
                           setLocalSettings(updated);
                           updateData({ settings: updated });
-                          Haptics.light();
                         }}
-                        className="w-4 h-4 rounded border-[var(--border-default)] accent-white cursor-pointer"
+                        ariaLabel="Enable AI Assistant"
                       />
                     </div>
                   </div>
@@ -1317,16 +1319,14 @@ export const ProfileSettings: React.FC<ProfileSettingsProps> = ({
                       : 'Disabled — App runs in manual entry mode without AI processing.'}
                   </div>
                   <div className="hidden sm:block shrink-0">
-                    <input
-                      type="checkbox"
+                    <ToggleSwitch
                       checked={Boolean(localSettings.enableAiParsing)}
-                      onChange={(e) => {
-                        const updated = { ...localSettings, enableAiParsing: e.target.checked };
+                      onChange={(checked) => {
+                        const updated = { ...localSettings, enableAiParsing: checked };
                         setLocalSettings(updated);
                         updateData({ settings: updated });
-                        Haptics.light();
                       }}
-                      className="w-4 h-4 rounded border-[var(--border-default)] accent-white cursor-pointer"
+                      ariaLabel="Enable AI Assistant"
                     />
                   </div>
                 </div>
@@ -1358,6 +1358,9 @@ export const ProfileSettings: React.FC<ProfileSettingsProps> = ({
                   </span>
                 </div>
               </div>
+
+              {/* Phase 4: Local / Custom OpenAI-Compatible AI Endpoint */}
+              <LocalAiEndpointCard data={data} updateData={updateData} />
             </div>
           </div>
 

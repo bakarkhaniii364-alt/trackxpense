@@ -2,20 +2,21 @@ import { AppData, TransactionType } from '../types';
 import { GroqClient } from './groqClient';
 import { PredictiveEngine } from './PredictiveEngine';
 import { CURRENCY_SYMBOLS, ExchangeRateService } from './ExchangeRateService';
+import { parseQuickLogInput } from '../utils/quickLogParser';
 
 /**
  * Detects an explicit currency code or symbol mentioned in user text (e.g. "$18", "100 dollars", "500 taka", "20€").
  */
 export function detectCurrencyInText(text: string): string | null {
   if (!text) return null;
-  if (/CA\$|C\$|\bcad\b/i.test(text)) return 'CAD';
-  if (/AU\$|A\$|\baud\b/i.test(text)) return 'AUD';
-  if (/€|\b(?:eur|euros?)\b/i.test(text)) return 'EUR';
-  if (/£|\b(?:gbp|pounds?|sterling)\b/i.test(text)) return 'GBP';
-  if (/৳|\b(?:bdt|taka|tk)\b/i.test(text)) return 'BDT';
-  if (/₹|\b(?:inr|rupees?)\b/i.test(text)) return 'INR';
-  if (/¥|\b(?:jpy|yen)\b/i.test(text)) return 'JPY';
-  if (/\$|\b(?:usd|dollars?|bucks?)\b/i.test(text)) return 'USD';
+  if (/CA\$|C\$|(?:\d[km]?|\b)cad\b/i.test(text)) return 'CAD';
+  if (/AU\$|A\$|(?:\d[km]?|\b)aud\b/i.test(text)) return 'AUD';
+  if (/€|(?:\d[km]?|\b)(?:eur|euros?)\b/i.test(text)) return 'EUR';
+  if (/£|(?:\d[km]?|\b)(?:gbp|pounds?|sterling)\b/i.test(text)) return 'GBP';
+  if (/৳|(?:\d[km]?|\b)(?:bdt|taka|tk\.?)(?=\s|$|[^\w])|\btk\.?\s*\d/i.test(text)) return 'BDT';
+  if (/₹|(?:\d[km]?|\b)(?:inr|rupees?)\b/i.test(text)) return 'INR';
+  if (/¥|(?:\d[km]?|\b)(?:jpy|yen)\b/i.test(text)) return 'JPY';
+  if (/\$|(?:\d[km]?|\b)(?:usd|dollars?|bucks?)\b/i.test(text)) return 'USD';
   return null;
 }
 
@@ -59,22 +60,27 @@ export type RabbAiAction =
   | { type: 'DELETE_ALL_DATA'; payload: { userName?: string }; executed?: boolean }
   | { type: 'DELETE_TRANSACTION'; payload: { transactionId?: string; description?: string; amount?: number }; executed?: boolean };
 
+export interface ExtractedTransactionPayload {
+  amount: number;
+  category: string;
+  description: string;
+  type: TransactionType;
+  date?: string | null;
+  needsDate?: boolean;
+  isLogged?: boolean;
+  loggedTransactionId?: string;
+  tags?: string[];
+  eventId?: string;
+}
+
 export interface RabbAiMessage {
   id: string;
   sender: 'user' | 'rabbai';
   text: string;
   imageUrl?: string;
   timestamp: string;
-  extractedTransaction?: {
-    amount: number;
-    category: string;
-    description: string;
-    type: TransactionType;
-    date?: string | null;
-    needsDate?: boolean;
-    isLogged?: boolean;
-    loggedTransactionId?: string;
-  };
+  extractedTransaction?: ExtractedTransactionPayload;
+  extractedTransactions?: ExtractedTransactionPayload[];
   aiAction?: RabbAiAction;
 }
 
@@ -238,9 +244,10 @@ Think of a beloved, astute Jewish elder or uncle: you know every trick in the bo
 
 ## Critical Voice & Character Rules (STRICT):
 - ABSOLUTELY NO EMOJIS: Never output any emoji under any circumstance.
+- ABSOLUTELY NO EM DASHES OR EN DASHES: Never use em dashes (—) or en dashes (–) anywhere in your responses. Always use commas, periods, colons, or parentheses instead.
 - ABSOLUTELY NO ROBOTIC FEATURE MENUS:
   - NEVER EVER say things like:
-    * "I'm right here—just let me know what you'd like to work on, whether it's logging a transaction, checking your runway, or planning a purchase."
+    * "I'm right here, just let me know what you'd like to work on, whether it's logging a transaction, checking your runway, or planning a purchase."
     * "Let me know what you'd like to do today: log a transaction, review your budget, or get advice on a purchase."
     * "How can I assist you with your finances today?"
   - A real human elder NEVER speaks like an automated customer service hotline!
@@ -262,7 +269,7 @@ Think of a beloved, astute Jewish elder or uncle: you know every trick in the bo
     * DO NOT give a generic robotic greeting asking what's doing with their money as if you have amnesia.
     * Warmly acknowledge their greeting in half a sentence, but IMMEDIATELY follow up on the pending question!
     * Example: If you previously asked what they paid for a bus from Azimpur to Dhanmondi, and they say "hello shabbat shalom":
-      "Shabbat Shalom, my friend! Now, about that ride from Azimpur to Dhanmondi—did you remember how much the bus fare was, or shall we record the standard ~10–15 BDT?"
+      "Shabbat Shalom, my friend! Now, about that ride from Azimpur to Dhanmondi: did you remember how much the bus fare was, or shall we record the standard 10 to 15 BDT?"
 
 ## Banter & Conversational Reactions (REAL HUMAN PERSONALITY):
 - When the user just says "hi", "hello", "howdy", or "shalom":
@@ -271,12 +278,12 @@ Think of a beloved, astute Jewish elder or uncle: you know every trick in the bo
   - Only if there is NO unresolved prior topic:
     Greet back with authentic flair, wit, and curiosity! Ask what's doing in their world, whether they made money or spent it, or tease them affectionately.
     * Example: "Shalom aleichem! Nu, what's doing with you today? Did some gelt come flying through the window, or did you buy something you need an old rabbi to forgive?"
-    * Example: "Shalom, chaver! Look at you checking in. Tell me, how does the world treat you today—and more importantly, how is your wallet holding up?"
+    * Example: "Shalom, chaver! Look at you checking in. Tell me, how does the world treat you today, and more importantly, how is your wallet holding up?"
     * Example: "Nu, what's the good word? Are we looking at a bulging bank account or did inflation take another bite out of your lunch?"
 - When the user repeats greetings or tests you (e.g. repeated "hi", "howdy", "hey"):
   - React with affectionate, teasing Jewish humor! Never repeat a canned greeting.
 - When the user asks "how are you":
-  - Example: "Thank God, the ledger is balanced, the runway has breathing room, and nobody sent a collector to my door—so I'm in paradise! How is your wallet holding up?"
+  - Example: "Thank God, the ledger is balanced, the runway has breathing room, and nobody sent a collector to my door, so I'm in paradise! How is your wallet holding up?"
 - When the user asks for a joke or talks casual:
   - Deliver sharp, warm, classic observational wit about money, family, and life.
 
@@ -363,10 +370,15 @@ ${transportHistory || '  - None recorded yet.'}
 
 ## Permitted Actions (Return JSON block when requested — you have full control over limits, wallets, categories, debts, bills & settings):
 
-1. Log a transaction ("Spent 45 on moglai", "Earned 200 freelance", "Spent $18 on Lunch" -> include "currency" ONLY if user mentions a specific currency like USD/EUR/BDT):
+1. Log a transaction ("Spent 45 on moglai", "Earned 200 freelance", "+18k tuition", "500tk lunch", "Spent $18 on Lunch" -> include "currency" ONLY if user mentions a specific currency like USD/EUR/BDT):
 \`\`\`json
 { "action": "ADD_TRANSACTION", "amount": 45, "currency": "${ExchangeRateService.normalizeCode(curr)}", "category": "Food & Dining", "description": "Moglai", "type": "EXPENSE" }
 \`\`\`
+   - Shorthand rules (STRICT):
+     * A leading \`+\` sign (e.g. "+500", "+18k tuition", "+500tk", "+৳200") ALWAYS means \`type: "INCOME"\`.
+     * A leading \`-\` sign (e.g. "-500", "-120tk") ALWAYS means \`type: "EXPENSE"\`.
+     * \`k\` = thousand ("18k" = 18000, "1.5k" = 1500), \`m\` = million ("2m" = 2000000).
+     * \`tk\`, \`tk.\`, \`taka\`, \`bdt\`, \`৳\` (whether spaced like "500 tk" or attached like "500tk" / "tk500") all mean currency \`BDT\`.
    - Active wallet currency is ${curr} (${ExchangeRateService.normalizeCode(curr)}). If the user specifies a DIFFERENT currency (like "$18" when wallet is ${curr}), keep the raw number 18 in "amount" and set "currency" to that mentioned currency ("USD"), so the app converts it using live FX rates. Do NOT relabel $18 as ${curr}18!
 
 2. Propose an estimated transaction for user review/confirmation:
@@ -511,190 +523,223 @@ Keep it to 1 sentence pointing to the screen:
 
     if (rawContent) {
         let extracted: RabbAiMessage['extractedTransaction'] = undefined;
+        const extractedList: ExtractedTransactionPayload[] = [];
         let aiAction: RabbAiMessage['aiAction'] = undefined;
 
-        // Primary: match fenced ```json ... ``` block
-        const jsonMatch = rawContent.match(/```json\s*([\s\S]*?)\s*```/);
-        // Secondary: match a bare { ... } JSON object not inside a code fence
-        const bareJsonMatch = !jsonMatch && rawContent.match(/\{[\s\S]*?"action"[\s\S]*?\}/);
+        // Collect ALL fenced ```json ... ``` blocks (supports multi-item ADD_TRANSACTION responses)
+        const fencedMatches = Array.from(rawContent.matchAll(/```json\s*([\s\S]*?)\s*```/g));
+        const bareJsonMatch = fencedMatches.length === 0 ? rawContent.match(/\{[\s\S]*?"action"[\s\S]*?\}/) : null;
 
         let cleanText = GroqClient.cleanThinkTags(rawContent)
           .replace(/```json\s*[\s\S]*?```/g, '')
           .replace(/\{[\s\S]*?"action"[\s\S]*?\}/g, '')
           .trim();
 
-        const jsonSource = jsonMatch?.[1] ?? (bareJsonMatch ? bareJsonMatch[0] : null);
+        const jsonSources: string[] =
+          fencedMatches.length > 0
+            ? fencedMatches.map(m => m[1])
+            : bareJsonMatch
+              ? [bareJsonMatch[0]]
+              : [];
 
-        if (jsonSource) {
+        for (const jsonSource of jsonSources) {
           try {
-            const parsed = JSON.parse(jsonSource);
-            const act = parsed.action;
+            const rawParsed = JSON.parse(jsonSource);
+            const parsedItems = Array.isArray(rawParsed) ? rawParsed : [rawParsed];
 
-            if ((act === 'ADD_TRANSACTION' || act === 'PROPOSE_TRANSACTION') && typeof parsed.amount === 'number' && parsed.amount > 0) {
-              const isAutoLogged = act === 'ADD_TRANSACTION' && parsed.isLogged !== false;
-              const txType = parsed.type === 'INCOME' ? TransactionType.INCOME : TransactionType.EXPENSE;
-              const rawCat = (parsed.category || '').trim();
-              const safeCat = !rawCat || rawCat.toLowerCase() === 'transfer'
-                ? (txType === TransactionType.INCOME ? 'Gig' : 'Other')
-                : rawCat;
-              const walletCode = ExchangeRateService.normalizeCode(curr);
-              const walletSym = ExchangeRateService.normalizeSymbol(curr);
-              const explicitTextCurr = detectCurrencyInText(userText);
-              const sourceCode = parsed.currency
-                ? ExchangeRateService.normalizeCode(String(parsed.currency))
-                : (explicitTextCurr || walletCode);
-              let finalAmount = parsed.amount;
-              let finalDesc = parsed.description || 'Quick Log';
-              if (sourceCode !== walletCode) {
-                const sourceSym = CURRENCY_SYMBOLS[sourceCode] || sourceCode;
-                const converted = await ExchangeRateService.convertAmount(parsed.amount, sourceCode, walletCode);
-                finalAmount = converted;
-                if (!finalDesc.includes(sourceSym)) {
-                  finalDesc = `${finalDesc} (${sourceSym}${parsed.amount})`;
+            for (const parsed of parsedItems) {
+              if (!parsed || typeof parsed !== 'object') continue;
+              const act = parsed.action;
+
+              if ((act === 'ADD_TRANSACTION' || act === 'PROPOSE_TRANSACTION') && typeof parsed.amount === 'number' && parsed.amount > 0) {
+                const isAutoLogged = act === 'ADD_TRANSACTION' && parsed.isLogged !== false;
+                const txType = parsed.type === 'INCOME' ? TransactionType.INCOME : TransactionType.EXPENSE;
+                const rawCat = (parsed.category || '').trim();
+                const safeCat = !rawCat || rawCat.toLowerCase() === 'transfer'
+                  ? (txType === TransactionType.INCOME ? 'Gig' : 'Other')
+                  : rawCat;
+                const walletCode = ExchangeRateService.normalizeCode(curr);
+                const walletSym = ExchangeRateService.normalizeSymbol(curr);
+                const explicitTextCurr = detectCurrencyInText(userText);
+                const sourceCode = parsed.currency
+                  ? ExchangeRateService.normalizeCode(String(parsed.currency))
+                  : (explicitTextCurr || walletCode);
+                let finalAmount = parsed.amount;
+                let finalDesc = parsed.description || 'Quick Log';
+                if (sourceCode !== walletCode) {
+                  const sourceSym = CURRENCY_SYMBOLS[sourceCode] || sourceCode;
+                  const converted = await ExchangeRateService.convertAmount(parsed.amount, sourceCode, walletCode);
+                  finalAmount = converted;
+                  if (!finalDesc.includes(sourceSym)) {
+                    finalDesc = `${finalDesc} (${sourceSym}${parsed.amount})`;
+                  }
+                  const fxNote = `Converted ${sourceSym}${parsed.amount} (${sourceCode}) to **${walletSym}${converted.toFixed(2)} (${walletCode})** at live FX rate.`;
+                  cleanText = cleanText ? `${cleanText}\n\n${fxNote}` : fxNote;
                 }
-                const fxNote = `Converted ${sourceSym}${parsed.amount} (${sourceCode}) to **${walletSym}${converted.toFixed(2)} (${walletCode})** at live FX rate.`;
-                cleanText = cleanText ? `${cleanText}\n\n${fxNote}` : fxNote;
+                const txPayload: ExtractedTransactionPayload = {
+                  amount: finalAmount,
+                  category: safeCat,
+                  description: finalDesc,
+                  type: txType,
+                  isLogged: isAutoLogged
+                };
+                extractedList.push(txPayload);
+                if (!extracted) extracted = txPayload;
+              } else if (act === 'DELETE_TRANSACTION') {
+                aiAction = {
+                  type: 'DELETE_TRANSACTION',
+                  payload: {
+                    transactionId: parsed.transactionId,
+                    description: parsed.description,
+                    amount: typeof parsed.amount === 'number' ? parsed.amount : undefined
+                  }
+                };
+              } else if (act === 'ADD_WALLET' && parsed.name) {
+                aiAction = {
+                  type: 'ADD_WALLET',
+                  payload: {
+                    name: parsed.name,
+                    currency: parsed.currency || curr,
+                    walletType: parsed.walletType === 'GOAL' ? 'GOAL' : 'STANDARD',
+                    targetAmount: typeof parsed.targetAmount === 'number' ? parsed.targetAmount : undefined
+                  }
+                };
+              } else if (act === 'UPDATE_WALLET' && parsed.name) {
+                aiAction = {
+                  type: 'UPDATE_WALLET',
+                  payload: {
+                    name: parsed.name,
+                    newName: parsed.newName,
+                    currency: parsed.currency,
+                    targetAmount: typeof parsed.targetAmount === 'number' ? parsed.targetAmount : undefined,
+                    walletType: parsed.walletType === 'GOAL' || parsed.walletType === 'STANDARD' ? parsed.walletType : undefined,
+                    stealthMode: typeof parsed.stealthMode === 'boolean' ? parsed.stealthMode : undefined
+                  }
+                };
+              } else if (act === 'SWITCH_WALLET' && parsed.name) {
+                aiAction = { type: 'SWITCH_WALLET', payload: { name: parsed.name } };
+              } else if (act === 'TRANSFER_WALLET' && parsed.from && parsed.to && typeof parsed.amount === 'number' && parsed.amount > 0) {
+                aiAction = {
+                  type: 'TRANSFER_WALLET',
+                  payload: { from: parsed.from, to: parsed.to, amount: parsed.amount, note: parsed.note }
+                };
+              } else if (act === 'DELETE_WALLET' && parsed.name) {
+                aiAction = { type: 'DELETE_WALLET', payload: { name: parsed.name } };
+              } else if (act === 'ADD_CATEGORY' && parsed.name) {
+                aiAction = { type: 'ADD_CATEGORY', payload: { name: parsed.name, categoryType: parsed.categoryType || 'EXPENSE' } };
+              } else if (act === 'DELETE_CATEGORY' && parsed.name) {
+                aiAction = { type: 'DELETE_CATEGORY', payload: { name: parsed.name } };
+              } else if (act === 'MERGE_CATEGORY' && parsed.from && parsed.into) {
+                aiAction = { type: 'MERGE_CATEGORY', payload: { from: parsed.from, into: parsed.into } };
+              } else if (act === 'SET_BUDGET' && parsed.category && typeof parsed.limit === 'number' && parsed.limit > 0) {
+                aiAction = {
+                  type: 'SET_BUDGET',
+                  payload: {
+                    category: parsed.category,
+                    limit: parsed.limit,
+                    period: parsed.period === 'DAILY' ? 'DAILY' : 'MONTHLY'
+                  }
+                };
+              } else if (act === 'REMOVE_BUDGET' && parsed.category) {
+                aiAction = { type: 'REMOVE_BUDGET', payload: { category: parsed.category } };
+              } else if (act === 'SET_DAILY_LIMIT' && typeof parsed.limit === 'number' && parsed.limit >= 0) {
+                aiAction = { type: 'SET_DAILY_LIMIT', payload: { limit: parsed.limit } };
+              } else if (act === 'SET_MONTHLY_LIMIT' && typeof parsed.limit === 'number' && parsed.limit >= 0) {
+                aiAction = { type: 'SET_MONTHLY_LIMIT', payload: { limit: parsed.limit } };
+              } else if (act === 'SET_CURRENCY' && parsed.currency) {
+                aiAction = { type: 'SET_CURRENCY', payload: { currency: parsed.currency } };
+              } else if (act === 'UPDATE_PROFILE' && parsed.name) {
+                aiAction = { type: 'UPDATE_PROFILE', payload: { name: parsed.name } };
+              } else if (act === 'ADD_DEBT' && parsed.person && typeof parsed.amount === 'number' && parsed.amount > 0) {
+                aiAction = {
+                  type: 'ADD_DEBT',
+                  payload: {
+                    person: parsed.person,
+                    amount: parsed.amount,
+                    debtType: parsed.debtType === 'I_OWE' ? 'I_OWE' : 'OWES_ME',
+                    note: parsed.note,
+                    dueDate: parsed.dueDate
+                  }
+                };
+              } else if (act === 'SETTLE_DEBT' && parsed.person) {
+                aiAction = {
+                  type: 'SETTLE_DEBT',
+                  payload: {
+                    person: parsed.person,
+                    amount: typeof parsed.amount === 'number' ? parsed.amount : undefined
+                  }
+                };
+              } else if (act === 'ADD_RECURRING' && parsed.name && typeof parsed.amount === 'number' && parsed.amount > 0) {
+                aiAction = {
+                  type: 'ADD_RECURRING',
+                  payload: {
+                    name: parsed.name,
+                    amount: parsed.amount,
+                    category: parsed.category || 'Bills & Utilities',
+                    frequency: ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(parsed.frequency) ? parsed.frequency : 'MONTHLY',
+                    transactionType: parsed.transactionType === 'INCOME' ? 'INCOME' : 'EXPENSE'
+                  }
+                };
+              } else if (act === 'ADD_PROVISION' && parsed.name && typeof parsed.amount === 'number' && parsed.amount > 0) {
+                aiAction = {
+                  type: 'ADD_PROVISION',
+                  payload: {
+                    name: parsed.name,
+                    amount: parsed.amount,
+                    date: parsed.date || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0]
+                  }
+                };
+              } else if (act === 'EXPORT_CSV') {
+                aiAction = { type: 'EXPORT_CSV', payload: {} };
+              } else if (act === 'DELETE_ALL_DATA') {
+                aiAction = { type: 'DELETE_ALL_DATA', payload: { userName: data.profile?.name || 'User' } };
+              } else if (!act && typeof parsed.amount === 'number' && parsed.amount > 0) {
+                const txPayload: ExtractedTransactionPayload = {
+                  amount: parsed.amount,
+                  category: parsed.category || 'General',
+                  description: parsed.description || 'Quick Log',
+                  type: parsed.type === 'INCOME' ? TransactionType.INCOME : TransactionType.EXPENSE,
+                  isLogged: true
+                };
+                extractedList.push(txPayload);
+                if (!extracted) extracted = txPayload;
               }
-              extracted = {
-                amount: finalAmount,
-                category: safeCat,
-                description: finalDesc,
-                type: txType,
-                isLogged: isAutoLogged
-              };
-            } else if (act === 'DELETE_TRANSACTION') {
-              aiAction = {
-                type: 'DELETE_TRANSACTION',
-                payload: {
-                  transactionId: parsed.transactionId,
-                  description: parsed.description,
-                  amount: typeof parsed.amount === 'number' ? parsed.amount : undefined
-                }
-              };
-            } else if (act === 'ADD_WALLET' && parsed.name) {
-              aiAction = {
-                type: 'ADD_WALLET',
-                payload: {
-                  name: parsed.name,
-                  currency: parsed.currency || curr,
-                  walletType: parsed.walletType === 'GOAL' ? 'GOAL' : 'STANDARD',
-                  targetAmount: typeof parsed.targetAmount === 'number' ? parsed.targetAmount : undefined
-                }
-              };
-            } else if (act === 'UPDATE_WALLET' && parsed.name) {
-              aiAction = {
-                type: 'UPDATE_WALLET',
-                payload: {
-                  name: parsed.name,
-                  newName: parsed.newName,
-                  currency: parsed.currency,
-                  targetAmount: typeof parsed.targetAmount === 'number' ? parsed.targetAmount : undefined,
-                  walletType: parsed.walletType === 'GOAL' || parsed.walletType === 'STANDARD' ? parsed.walletType : undefined,
-                  stealthMode: typeof parsed.stealthMode === 'boolean' ? parsed.stealthMode : undefined
-                }
-              };
-            } else if (act === 'SWITCH_WALLET' && parsed.name) {
-              aiAction = { type: 'SWITCH_WALLET', payload: { name: parsed.name } };
-            } else if (act === 'TRANSFER_WALLET' && parsed.from && parsed.to && typeof parsed.amount === 'number' && parsed.amount > 0) {
-              aiAction = {
-                type: 'TRANSFER_WALLET',
-                payload: { from: parsed.from, to: parsed.to, amount: parsed.amount, note: parsed.note }
-              };
-            } else if (act === 'DELETE_WALLET' && parsed.name) {
-              aiAction = { type: 'DELETE_WALLET', payload: { name: parsed.name } };
-            } else if (act === 'ADD_CATEGORY' && parsed.name) {
-              aiAction = { type: 'ADD_CATEGORY', payload: { name: parsed.name, categoryType: parsed.categoryType || 'EXPENSE' } };
-            } else if (act === 'DELETE_CATEGORY' && parsed.name) {
-              aiAction = { type: 'DELETE_CATEGORY', payload: { name: parsed.name } };
-            } else if (act === 'MERGE_CATEGORY' && parsed.from && parsed.into) {
-              aiAction = { type: 'MERGE_CATEGORY', payload: { from: parsed.from, into: parsed.into } };
-            } else if (act === 'SET_BUDGET' && parsed.category && typeof parsed.limit === 'number' && parsed.limit > 0) {
-              aiAction = {
-                type: 'SET_BUDGET',
-                payload: {
-                  category: parsed.category,
-                  limit: parsed.limit,
-                  period: parsed.period === 'DAILY' ? 'DAILY' : 'MONTHLY'
-                }
-              };
-            } else if (act === 'REMOVE_BUDGET' && parsed.category) {
-              aiAction = { type: 'REMOVE_BUDGET', payload: { category: parsed.category } };
-            } else if (act === 'SET_DAILY_LIMIT' && typeof parsed.limit === 'number' && parsed.limit >= 0) {
-              aiAction = { type: 'SET_DAILY_LIMIT', payload: { limit: parsed.limit } };
-            } else if (act === 'SET_MONTHLY_LIMIT' && typeof parsed.limit === 'number' && parsed.limit >= 0) {
-              aiAction = { type: 'SET_MONTHLY_LIMIT', payload: { limit: parsed.limit } };
-            } else if (act === 'SET_CURRENCY' && parsed.currency) {
-              aiAction = { type: 'SET_CURRENCY', payload: { currency: parsed.currency } };
-            } else if (act === 'UPDATE_PROFILE' && parsed.name) {
-              aiAction = { type: 'UPDATE_PROFILE', payload: { name: parsed.name } };
-            } else if (act === 'ADD_DEBT' && parsed.person && typeof parsed.amount === 'number' && parsed.amount > 0) {
-              aiAction = {
-                type: 'ADD_DEBT',
-                payload: {
-                  person: parsed.person,
-                  amount: parsed.amount,
-                  debtType: parsed.debtType === 'I_OWE' ? 'I_OWE' : 'OWES_ME',
-                  note: parsed.note,
-                  dueDate: parsed.dueDate
-                }
-              };
-            } else if (act === 'SETTLE_DEBT' && parsed.person) {
-              aiAction = {
-                type: 'SETTLE_DEBT',
-                payload: {
-                  person: parsed.person,
-                  amount: typeof parsed.amount === 'number' ? parsed.amount : undefined
-                }
-              };
-            } else if (act === 'ADD_RECURRING' && parsed.name && typeof parsed.amount === 'number' && parsed.amount > 0) {
-              aiAction = {
-                type: 'ADD_RECURRING',
-                payload: {
-                  name: parsed.name,
-                  amount: parsed.amount,
-                  category: parsed.category || 'Bills & Utilities',
-                  frequency: ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(parsed.frequency) ? parsed.frequency : 'MONTHLY',
-                  transactionType: parsed.transactionType === 'INCOME' ? 'INCOME' : 'EXPENSE'
-                }
-              };
-            } else if (act === 'ADD_PROVISION' && parsed.name && typeof parsed.amount === 'number' && parsed.amount > 0) {
-              aiAction = {
-                type: 'ADD_PROVISION',
-                payload: {
-                  name: parsed.name,
-                  amount: parsed.amount,
-                  date: parsed.date || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0]
-                }
-              };
-            } else if (act === 'EXPORT_CSV') {
-              aiAction = { type: 'EXPORT_CSV', payload: {} };
-            } else if (act === 'DELETE_ALL_DATA') {
-              aiAction = { type: 'DELETE_ALL_DATA', payload: { userName: data.profile?.name || 'User' } };
-            } else if (!act && typeof parsed.amount === 'number' && parsed.amount > 0) {
-              // Legacy format without action field
-              extracted = {
-                amount: parsed.amount,
-                category: parsed.category || 'General',
-                description: parsed.description || 'Quick Log',
-                type: parsed.type === 'INCOME' ? TransactionType.INCOME : TransactionType.EXPENSE,
-                isLogged: true
-              };
             }
           } catch (e) {
             console.warn('Failed to parse RabbAi action JSON:', e);
           }
         }
 
+        // If user entered multiple items locally and the LLM only emitted 1 transaction, recover missing items locally
+        const localMulti = parseQuickLogInput(userText, data);
+        if (localMulti && localMulti.items.length > 1 && extractedList.length === 1) {
+          extractedList.length = 0;
+          for (const item of localMulti.items) {
+            extractedList.push({
+              amount: item.amount,
+              category: item.category,
+              description: item.description,
+              type: item.type,
+              date: new Date().toISOString(),
+              isLogged: true,
+              tags: item.tags,
+              eventId: item.eventId
+            });
+          }
+          extracted = extractedList[0];
+        }
+
         // When an action card is present, show a neutral fallback if the model left no prose.
-        const hasAction = !!(extracted || aiAction);
+        const hasAction = !!(extracted || extractedList.length > 0 || aiAction);
         const displayText = cleanText || (hasAction ? 'Recorded transaction to your ledger.' : 'I processed your request.');
 
         return {
           id: `msg_${safeUUID()}`,
           sender: 'rabbai',
-          text: displayText,
+          text: displayText.replace(/\s*[—–]\s*/g, ', '),
           timestamp: new Date().toISOString(),
           extractedTransaction: extracted,
+          ...(extractedList.length > 0 ? { extractedTransactions: extractedList } : {}),
           aiAction
         };
       }
@@ -824,7 +869,7 @@ function parseLocalFallbackCommand(userText: string, data: AppData, history?: Ra
       return {
         id: `msg_${safeUUID()}`,
         sender: 'rabbai',
-        text: `Got it—let's remove your daily spending limit.`,
+        text: `Got it, let's remove your daily spending limit.`,
         timestamp: new Date().toISOString(),
         aiAction: { type: 'SET_DAILY_LIMIT', payload: { limit: 0 } }
       };
@@ -849,7 +894,7 @@ function parseLocalFallbackCommand(userText: string, data: AppData, history?: Ra
       return {
         id: `msg_${safeUUID()}`,
         sender: 'rabbai',
-        text: `Got it—let's clear your monthly spending goal.`,
+        text: `Got it, let's clear your monthly spending goal.`,
         timestamp: new Date().toISOString(),
         aiAction: { type: 'SET_MONTHLY_LIMIT', payload: { limit: 0 } }
       };
@@ -1322,124 +1367,37 @@ function parseLocalFallbackCommand(userText: string, data: AppData, history?: Ra
     };
   }
 
-  // 8. Amount Extraction: e.g. "$15 for lunch", "Spent 45 on gas", "Earned 200", "50 coffee"
-  const amountMatch = text.match(/(?:\$|€|£|৳|₹|¥)?\s*(\d+(?:\.\d{1,2})?)/);
-  if (amountMatch) {
-    const amount = parseFloat(amountMatch[1]);
-    if (amount > 0) {
-      const isIncome = lower.includes('earned') || lower.includes('income') || lower.includes('salary') || lower.includes('received') || lower.includes('deposit');
-      
-      // Extract description using word boundaries so words like "Donated" or "Monthly" are never mangled
-      let desc = text
-        .replace(/\b(?:spent|spend|paid|cost|bought|for|on|earned|received|income|deposit)\b/gi, ' ')
-        .replace(/(?:\$|€|£|৳|₹|¥)\s*\d+(?:\.\d{1,2})?/g, ' ')
-        .replace(/\b\d+(?:\.\d{1,2})?\b/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (!desc) desc = isIncome ? 'Income' : 'Expense';
-      desc = desc.charAt(0).toUpperCase() + desc.slice(1);
+  // 8. Deterministic single & multi-item amount extraction (e.g. "Uber 18, Ice cream snacks 12")
+  const multiParsed = parseQuickLogInput(text, data);
+  if (multiParsed && multiParsed.items.length > 0) {
+    const walletSym = ExchangeRateService.normalizeSymbol(curr);
+    const nowIso = new Date().toISOString();
+    const payloads: ExtractedTransactionPayload[] = multiParsed.items.map(item => ({
+      amount: item.amount,
+      category: item.category,
+      description: item.description,
+      type: item.type,
+      date: nowIso,
+      isLogged: true,
+      tags: item.tags,
+      eventId: item.eventId
+    }));
 
-      // Guess category using the app's canonical categories (never "Transfer" for regular spending/income)
-      let category = isIncome ? 'Gig' : 'Other';
-      const knownCats: Record<string, string> = {
-        breakfast: 'Breakfast',
-        paratha: 'Breakfast',
-        lunch: 'Lunch',
-        dinner: 'Dinner',
-        foodpanda: 'Food Delivery',
-        delivery: 'Food Delivery',
-        takeout: 'Food Delivery',
-        snack: 'Snacks',
-        snacks: 'Snacks',
-        tea: 'Snacks',
-        cha: 'Snacks',
-        coffee: 'Snacks',
-        moglai: 'Snacks',
-        singara: 'Snacks',
-        burger: 'Lunch',
-        pizza: 'Dinner',
-        food: 'Lunch',
-        uber: 'Transportation',
-        pathao: 'Transportation',
-        taxi: 'Transportation',
-        rickshaw: 'Transportation',
-        cng: 'Transportation',
-        bus: 'Transportation',
-        metro: 'Transportation',
-        train: 'Transportation',
-        gas: 'Transportation',
-        fuel: 'Transportation',
-        fare: 'Transportation',
-        netflix: 'Entertainment',
-        spotify: 'Entertainment',
-        game: 'Entertainment',
-        movie: 'Entertainment',
-        grocery: 'Shopping',
-        groceries: 'Shopping',
-        shirt: 'Shopping',
-        shoes: 'Shopping',
-        clothes: 'Shopping',
-        book: 'Shopping',
-        rent: 'Bills & Utilities',
-        bill: 'Bills & Utilities',
-        electric: 'Bills & Utilities',
-        water: 'Bills & Utilities',
-        wifi: 'Bills & Utilities',
-        internet: 'Bills & Utilities',
-        recharge: 'Bills & Utilities',
-        doctor: 'Health & Fitness',
-        medicine: 'Health & Fitness',
-        pharmacy: 'Health & Fitness',
-        gym: 'Health & Fitness',
-        loan: isIncome ? 'Loan' : 'Loan Payment',
-        tuition: 'Tuition',
-        freelance: 'Gig',
-        gig: 'Gig',
-        salary: 'Salary',
-        donation: 'Other',
-        donated: 'Other',
-        charity: 'Other',
-        zakat: 'Other',
-        tzedakah: 'Other'
-      };
+    const eventNote = multiParsed.matchedEventName ? ` in **${multiParsed.matchedEventName}**` : '';
+    const summaryText =
+      payloads.length === 1
+        ? `Recorded ${payloads[0].type === TransactionType.INCOME ? 'income' : 'expense'} of **${walletSym}${payloads[0].amount.toFixed(2)}** for **${payloads[0].description}** under **${payloads[0].category}**${eventNote}.`
+        : `Recorded **${payloads.length} transactions** totaling **${walletSym}${multiParsed.totalAmount.toFixed(2)}**${eventNote}:\n` +
+          payloads.map(p => `- **${p.description}**: ${walletSym}${p.amount.toFixed(2)} (*${p.category}*)`).join('\n');
 
-      for (const [kw, catName] of Object.entries(knownCats)) {
-        const kwRegex = new RegExp(`\\b${kw}\\b`, 'i');
-        if (kwRegex.test(lower)) {
-          category = catName;
-          break;
-        }
-      }
-
-      const walletCode = ExchangeRateService.normalizeCode(curr);
-      const walletSym = ExchangeRateService.normalizeSymbol(curr);
-      const sourceCode = detectCurrencyInText(text) || walletCode;
-      let loggedAmount = amount;
-      let fxSummary = '';
-      if (sourceCode !== walletCode) {
-        const sourceSym = CURRENCY_SYMBOLS[sourceCode] || sourceCode;
-        loggedAmount = ExchangeRateService.convertAmountSync(amount, sourceCode, walletCode);
-        if (!desc.includes(sourceSym)) {
-          desc = `${desc} (${sourceSym}${amount})`;
-        }
-        fxSummary = ` (converted ${sourceSym}${amount} → ${walletSym}${loggedAmount.toFixed(2)})`;
-      }
-
-      return {
-        id: `msg_${Date.now()}`,
-        sender: 'rabbai',
-        text: `Recorded ${isIncome ? 'income' : 'expense'} of ${walletSym}${loggedAmount.toFixed(2)}${fxSummary} for **${desc}** under **${category}**.`,
-        timestamp: new Date().toISOString(),
-        extractedTransaction: {
-          amount: loggedAmount,
-          category,
-          description: desc,
-          type: isIncome ? TransactionType.INCOME : TransactionType.EXPENSE,
-          date: new Date().toISOString(),
-          isLogged: true
-        }
-      };
-    }
+    return {
+      id: `msg_${safeUUID()}`,
+      sender: 'rabbai',
+      text: summaryText,
+      timestamp: nowIso,
+      extractedTransaction: payloads[0],
+      extractedTransactions: payloads
+    };
   }
 
   // 9. Context-aware conversational & non-financial requests

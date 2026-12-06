@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AppData, TransactionType } from '../types';
 import { ExchangeRateService } from '../services/ExchangeRateService';
+import { LedgerEngine } from '../services/LedgerEngine';
 
 interface UseNetWorthProps {
   data: AppData | null;
@@ -21,10 +22,7 @@ export function useNetWorth({ data, updateData }: UseNetWorthProps) {
         let netWorth = 0;
         for (const w of data.wallets) {
           const wCurr = w.currency || baseCurrency;
-          const wTxs = data.transactions.filter(t => t.walletId === w.id);
-          const wIncome = wTxs.filter(t => t.type === TransactionType.INCOME).reduce((s, t) => s + t.amount, 0);
-          const wExpense = wTxs.filter(t => t.type === TransactionType.EXPENSE).reduce((s, t) => s + t.amount, 0);
-          const wBal = wIncome - wExpense;
+          const wBal = LedgerEngine.getWalletTotals(data.transactions, w.id).balance;
 
           if (wCurr === baseCurrency || wBal === 0) {
             netWorth += wBal;

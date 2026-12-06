@@ -19,7 +19,9 @@ import {
   PencilSimple,
   ArrowCounterClockwise,
   Waveform,
-  ArrowDown
+  ArrowDown,
+  ArrowsOutSimple,
+  ArrowsInSimple
 } from '@phosphor-icons/react';
 import { SpotifyIcon } from '../shared/SpotifyIcon';
 import { AiStarIcon } from '../shared/AiStarIcon';
@@ -103,9 +105,15 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
   const [cardEditDesc, setCardEditDesc] = useState('');
   const [isFocused, setIsFocused] = useState(false);
   const [isActivelyTyping, setIsActivelyTyping] = useState(false);
+  const [dismissedSuggestions, setDismissedSuggestions] = useState<string[]>([]);
+  const [dismissingIds, setDismissingIds] = useState<string[]>([]);
+  const [composerHeight, setComposerHeight] = useState<number>(28);
+  const [isComposerExpanded, setIsComposerExpanded] = useState<boolean>(false);
   const typingTimerRef = useRef<any>(null);
 
   const isTypingActive = (isFocused && inputText.trim().length > 0) || isActivelyTyping;
+  const isMultiLine = composerHeight > 44 || inputText.includes('\n');
+  const isTallCompose = composerHeight >= 110;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
@@ -179,6 +187,8 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
   // User scroll state tracking
   const [showScrollLatest, setShowScrollLatest] = useState(false);
   const isUserReadingHistoryRef = useRef(false);
+  const isUserHoldingScrollRef = useRef(false);
+  const lastProgrammaticScrollAtRef = useRef(0);
   const scrolledUserMsgIdRef = useRef<string | null>(null);
   const lastScrollTopRef = useRef<number>(0);
 
@@ -230,67 +240,13 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
     return null;
   }, [displayMessages]);
 
-  // Dynamic bottom spacer calculation:
-  // Dynamically expands only during message dispatch / AI generation so the prompt can glide to the top,
-  // and smoothly collapses to 0 when idle so there is never an empty void below the conversation.
-  const updateBottomSpacer = useCallback((targetMsgId?: string) => {
-    if (!chatContainerRef.current || !spacerRef.current) return;
-    const container = chatContainerRef.current;
-
-    if (targetMsgId) {
-      activeAnchorTargetRef.current = targetMsgId;
-    }
-
-    // When the conversation is completely idle (not loading, not analyzing, and no active anchor target):
-    // Collapse the spacer to 0px. This strictly eliminates any empty void below the messages!
-    if (!isLoading && !isAnalyzing && !activeAnchorTargetRef.current && !targetMsgId) {
+  // Keep bottom spacer collapsed to 0 so the chat never scrolls into an empty void below the last message.
+  const updateBottomSpacer = useCallback((_targetMsgId?: string) => {
+    activeAnchorTargetRef.current = null;
+    if (spacerRef.current) {
       spacerRef.current.style.height = '0px';
-      return;
     }
-
-    const idToAnchor = targetMsgId || activeAnchorTargetRef.current || lastUserMsgId;
-    if (!idToAnchor) {
-      spacerRef.current.style.height = '0px';
-      return;
-    }
-
-    const userMsgEl = container.querySelector<HTMLElement>(`[data-msg-id="${idToAnchor}"]`);
-    if (!userMsgEl) {
-      if (targetMsgId || activeAnchorTargetRef.current) {
-        spacerRef.current.style.height = `${Math.max(250, container.clientHeight - 120)}px`;
-      } else {
-        spacerRef.current.style.height = '0px';
-      }
-      return;
-    }
-
-    const containerRect = container.getBoundingClientRect();
-    const userRect = userMsgEl.getBoundingClientRect();
-
-    // Invariant absolute top position of the target user prompt inside container's scroll content
-    const userTopInContent = (userRect.top - containerRect.top) + container.scrollTop;
-
-    // Target scrollTop to anchor the prompt 48px from top
-    const targetScrollTop = Math.max(0, Math.round(userTopInContent - 48));
-
-    // If the prompt is already at or near the top (e.g. first message in conversation),
-    // no spacer is ever needed. This eliminates scrolling down into empty space!
-    if (targetScrollTop <= 0) {
-      spacerRef.current.style.height = '0px';
-      return;
-    }
-
-    // Measure the actual scroll height of the container without the spacer
-    const currentSpacerHeight = spacerRef.current ? spacerRef.current.getBoundingClientRect().height : 0;
-    const scrollHeightWithoutSpacer = Math.max(0, container.scrollHeight - currentSpacerHeight);
-
-    // Required scrollHeight so that container.scrollTop can reach targetScrollTop:
-    // (targetScrollTop + container.clientHeight)
-    const requiredScrollHeight = targetScrollTop + container.clientHeight;
-    const needed = Math.max(0, Math.round(requiredScrollHeight - scrollHeightWithoutSpacer));
-
-    spacerRef.current.style.height = `${needed}px`;
-  }, [lastUserMsgId, isAnalyzing]);
+  }, []);
 
   // Recalculate spacer whenever window resizes, messages change, or mobile keyboard toggles
   useEffect(() => {
@@ -300,41 +256,30 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
     return () => window.removeEventListener('resize', handleResize);
   }, [updateBottomSpacer, displayMessages, isLoading, isAnalyzing, effectiveViewportHeight]);
 
-  // Top-anchored scroll: Positions the user's prompt right near the top of the reading pane (48px below top)
+  // Scroll to bottom of conversation (used on new prompt dispatch)
   const scrollToLatestPrompt = useCallback((msgId?: string, behavior: ScrollBehavior = 'smooth'): boolean => {
     if (!chatContainerRef.current) return false;
     const container = chatContainerRef.current;
     const targetId = msgId || lastUserMsgId;
     if (!targetId) return false;
 
-    // Strictly match the target message element by ID
-    const userMsgEl = container.querySelector<HTMLElement>(`[data-msg-id="${targetId}"]`);
-    if (!userMsgEl) return false;
-
-    // Ensure spacer is updated for this specific target message before scrolling
-    updateBottomSpacer(targetId);
-
-    // Native scrollIntoView with scroll-mt-12 pins the prompt cleanly at the top with smooth animation
-    userMsgEl.scrollIntoView({
-      block: 'start',
+    lastProgrammaticScrollAtRef.current = performance.now();
+    container.scrollTo({
+      top: container.scrollHeight,
       behavior
     });
 
     scrolledUserMsgIdRef.current = targetId;
     return true;
-  }, [lastUserMsgId, updateBottomSpacer]);
+  }, [lastUserMsgId]);
 
-  // Guaranteed scroll dispatch: attempts immediately, then retries on RAF/timeouts until element exists in DOM
+  // Guaranteed scroll dispatch: attempts immediately, then retries on RAF until element exists in DOM
   const dispatchTopAnchorScroll = useCallback((targetId: string, behavior: ScrollBehavior = 'smooth') => {
     isUserReadingHistoryRef.current = false;
     setShowScrollLatest(false);
 
-    // Ensure immediate scroll room for the pending message
-    updateBottomSpacer(targetId);
-
     const tryScroll = (attemptsLeft: number) => {
-      updateBottomSpacer(targetId);
-      if (scrollToLatestPrompt(targetId, behavior)) return;
+      if (scrollToLatestPrompt(targetId, behavior) && attemptsLeft <= 8) return;
       if (attemptsLeft > 0) {
         requestAnimationFrame(() => {
           setTimeout(() => tryScroll(attemptsLeft - 1), 35);
@@ -342,8 +287,8 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
       }
     };
 
-    tryScroll(10);
-  }, [scrollToLatestPrompt, updateBottomSpacer]);
+    tryScroll(6);
+  }, [scrollToLatestPrompt]);
 
   const handleChatScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -351,70 +296,79 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
     const scrollDelta = currentScrollTop - lastScrollTopRef.current;
     lastScrollTopRef.current = currentScrollTop;
 
-    // If the user manually scrolls while idle, release any artificial anchor spacer
-    // so they never scroll down into empty space past the conversation!
-    if (!isLoading && spacerRef.current && spacerRef.current.style.height !== '0px') {
-      activeAnchorTargetRef.current = null;
-      spacerRef.current.style.height = '0px';
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const isProgrammatic = performance.now() - lastProgrammaticScrollAtRef.current < 100;
+
+    if (!isProgrammatic) {
+      if (scrollDelta < -4 || (isUserHoldingScrollRef.current && distanceFromBottom > 36)) {
+        isUserReadingHistoryRef.current = true;
+      } else if (distanceFromBottom <= 36) {
+        isUserReadingHistoryRef.current = false;
+      }
     }
 
-    if (!lastUserMsgId) {
-      setShowScrollLatest(false);
-      return;
+    setShowScrollLatest(distanceFromBottom > 120);
+  }, []);
+
+  const handleStreamTick = useCallback(() => {
+    if (isUserReadingHistoryRef.current || isUserHoldingScrollRef.current) return;
+    const container = chatContainerRef.current;
+    if (!container) return;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (distanceFromBottom > 1) {
+      lastProgrammaticScrollAtRef.current = performance.now();
+      container.scrollTop = container.scrollHeight;
     }
+  }, []);
 
-    const userMsgEl = el.querySelector<HTMLElement>(`[data-msg-id="${lastUserMsgId}"]`);
-    if (!userMsgEl) {
-      setShowScrollLatest(false);
-      return;
-    }
+  // Ensure pointerup anywhere on window releases hold state (e.g. releasing scrollbar drag)
+  useEffect(() => {
+    const releaseHold = () => {
+      isUserHoldingScrollRef.current = false;
+    };
+    window.addEventListener('pointerup', releaseHold);
+    window.addEventListener('touchend', releaseHold);
+    return () => {
+      window.removeEventListener('pointerup', releaseHold);
+      window.removeEventListener('touchend', releaseHold);
+    };
+  }, []);
 
-    const containerRect = el.getBoundingClientRect();
-    const userRect = userMsgEl.getBoundingClientRect();
-    const promptOffsetFromTop = userRect.top - containerRect.top;
-
-    // If user scrolled up such that the latest exchange was pushed down by more than 160px
-    const isScrolledUpFromLatest = promptOffsetFromTop > 160;
-
-    if (scrollDelta < -5) {
-      isUserReadingHistoryRef.current = true;
-    } else if (Math.abs(promptOffsetFromTop - 48) < 40) {
-      isUserReadingHistoryRef.current = false;
-    }
-
-    setShowScrollLatest(isScrolledUpFromLatest);
-  }, [lastUserMsgId, isLoading]);
-
-  // Streaming Auto-Follow: tracks ONLY active streaming text, ignoring thinking loader
+  // Streaming Auto-Follow: smoothly follows printed text to the bottom unless user holds or scrolls manually
   useEffect(() => {
     if (!chatContainerRef.current) return;
     const container = chatContainerRef.current;
 
-    // Only track text while actually streaming characters, not during thinking loader
     const activeStreamEl = container.querySelector<HTMLElement>('[data-is-streaming="true"]');
-
     if (!activeStreamEl) return;
 
-    const observer = new ResizeObserver(() => {
-      updateBottomSpacer();
-
-      if (isUserReadingHistoryRef.current) return;
-
-      const containerRect = container.getBoundingClientRect();
-      const streamRect = activeStreamEl.getBoundingClientRect();
-
-      const overflowBottom = streamRect.bottom - (containerRect.bottom - 72);
-      if (overflowBottom > 0) {
-        container.scrollTop += overflowBottom + 8;
+    const followBottom = () => {
+      if (isUserReadingHistoryRef.current || isUserHoldingScrollRef.current) return;
+      const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+      if (distanceFromBottom > 2) {
+        lastProgrammaticScrollAtRef.current = performance.now();
+        container.scrollTop = container.scrollHeight;
       }
+    };
+
+    const resizeObserver = new ResizeObserver(followBottom);
+    const mutationObserver = new MutationObserver(followBottom);
+
+    resizeObserver.observe(activeStreamEl);
+    mutationObserver.observe(activeStreamEl, {
+      childList: true,
+      subtree: true,
+      characterData: true
     });
 
-    observer.observe(activeStreamEl);
+    // Follow immediately as streaming starts
+    requestAnimationFrame(followBottom);
 
     return () => {
-      observer.disconnect();
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
     };
-  }, [isLoading, displayMessages, updateBottomSpacer]);
+  }, [isLoading, displayMessages, streamedMessageIds]);
 
   // Time, Shabbat & personality-based greeting
   const greeting = useMemo(() => getRabbAiGreeting(data.profile?.name), [data.profile?.name]);
@@ -468,13 +422,20 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
     }
   }, [lastUserMsgId, dispatchTopAnchorScroll]);
 
+  const lastDispatchedInitialRef = useRef<string | null>(null);
+
   // Auto-send query if forwarded from search box or dashboard compose box (instant dispatch in a fresh conversation)
   useEffect(() => {
     if (initialQuery || initialImage) {
+      const key = `${initialQuery || ''}::${initialImage ? initialImage.slice(0, 48) : ''}`;
+      if (lastDispatchedInitialRef.current === key) return;
+      lastDispatchedInitialRef.current = key;
       const q = initialQuery || '';
       const img = initialImage || null;
       onClearInitialQuery?.();
       handleSend(q, img, []);
+    } else {
+      lastDispatchedInitialRef.current = null;
     }
   }, [initialQuery, initialImage]);
 
@@ -500,10 +461,16 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
     const target = e.target;
     if (!val || val.length === 0) {
       target.style.height = '28px';
-    } else {
+      setComposerHeight(28);
+      setIsComposerExpanded(false);
+    } else if (!isComposerExpanded) {
       target.style.height = '28px';
       if (target.scrollHeight > 38) {
-        target.style.height = `${Math.min(target.scrollHeight, 140)}px`;
+        const nextH = Math.min(target.scrollHeight, 168);
+        target.style.height = `${nextH}px`;
+        setComposerHeight(nextH);
+      } else {
+        setComposerHeight(28);
       }
     }
   };
@@ -781,6 +748,38 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
       updatedAt: new Date().toISOString()
     };
 
+    // Background GenAI Conversation Naming on first user prompt
+    if (baseMessages.length === 0 && userText.trim()) {
+      const targetConvId = updatedConv.id;
+      const promptSnippet = userText.trim().slice(0, 240);
+      GroqClient.complete({
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Generate a concise, natural 2 to 5 word title for this personal finance conversation. Return ONLY the plain title text — no quotes, no emojis, no trailing period.'
+          },
+          { role: 'user', content: promptSnippet }
+        ],
+        temperature: 0.3
+      })
+        .then(rawTitle => {
+          if (!rawTitle) return;
+          const cleanTitle = rawTitle
+            .replace(/^["'`\s]+|["'`.\s]+$/g, '')
+            .replace(/\s+/g, ' ')
+            .slice(0, 42)
+            .trim();
+          if (!cleanTitle) return;
+          const latest = conversationsRef.current.map(c =>
+            c.id === targetConvId ? { ...c, title: cleanTitle } : c
+          );
+          conversationsRef.current = latest;
+          onUpdateConversations(latest);
+        })
+        .catch(() => {});
+    }
+
     const exists = conversations.some(c => c.id === updatedConv.id);
     const newConversations = exists 
       ? conversations.map(c => c.id === updatedConv.id ? updatedConv : c)
@@ -801,20 +800,34 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
         aiMsg = await sendRabbAiTextMessage(userText, updatedMessages, data);
       }
 
-      if (aiMsg.extractedTransaction && aiMsg.extractedTransaction.isLogged && !aiMsg.extractedTransaction.needsDate) {
-        const ext = aiMsg.extractedTransaction;
-        const txId = ext.loggedTransactionId || safeUUID();
-        const newTx = {
-          id: txId,
-          amount: ext.amount,
-          type: ext.type,
-          category: ext.category,
-          date: resolveTransactionTimestamp(ext.date),
-          note: ext.description,
-          walletId: data.currentWalletId || data.wallets?.[0]?.id || 'default'
-        };
-        onAddTransaction(newTx);
-        aiMsg.extractedTransaction.loggedTransactionId = txId;
+      const itemsToLog =
+        aiMsg.extractedTransactions && aiMsg.extractedTransactions.length > 0
+          ? aiMsg.extractedTransactions
+          : aiMsg.extractedTransaction
+            ? [aiMsg.extractedTransaction]
+            : [];
+
+      const walletId = data.currentWalletId || data.wallets?.[0]?.id || 'default';
+      for (const ext of itemsToLog) {
+        if (ext.isLogged && !ext.needsDate) {
+          const txId = ext.loggedTransactionId || safeUUID();
+          const newTx = {
+            id: txId,
+            amount: ext.amount,
+            type: ext.type,
+            category: ext.category,
+            date: resolveTransactionTimestamp(ext.date),
+            note: ext.description,
+            walletId,
+            ...(ext.eventId ? { eventId: ext.eventId } : {}),
+            ...(ext.tags && ext.tags.length > 0 ? { tags: ext.tags } : {})
+          };
+          onAddTransaction(newTx);
+          ext.loggedTransactionId = txId;
+        }
+      }
+      if (aiMsg.extractedTransaction && itemsToLog[0]?.loggedTransactionId) {
+        aiMsg.extractedTransaction.loggedTransactionId = itemsToLog[0].loggedTransactionId;
       }
 
       const finalMessages = [...updatedMessages, aiMsg];
@@ -857,6 +870,10 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
     setInputText('');
     setSelectedImage(null);
     setTagMenuOpen(false);
+    setComposerHeight(28);
+    setIsComposerExpanded(false);
+    isUserReadingHistoryRef.current = false;
+    isUserHoldingScrollRef.current = false;
     if (textareaRef.current) {
       textareaRef.current.style.height = '28px';
     }
@@ -873,9 +890,12 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
 
     // Roll back any transactions that were logged by messages from msgIndex onward
     const subsequentMessages = activeConv.messages.slice(msgIndex);
-    const idsToDelete = subsequentMessages
-      .map(m => m.extractedTransaction?.loggedTransactionId)
-      .filter((id): id is string => Boolean(id));
+    const idsToDelete = Array.from(new Set(
+      subsequentMessages.flatMap(m => [
+        ...(m.extractedTransaction?.loggedTransactionId ? [m.extractedTransaction.loggedTransactionId] : []),
+        ...(m.extractedTransactions || []).map(tx => tx.loggedTransactionId).filter((id): id is string => Boolean(id))
+      ])
+    ));
 
     if (idsToDelete.length > 0) {
       if (updateData && idsToDelete.length > 1) {
@@ -1390,39 +1410,81 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
   const activeWalletCode = ExchangeRateService.normalizeCode(activeWalletCurr);
   const sampleExpenseAmt = activeWalletCode === 'BDT' ? '250' : activeWalletCode === 'JPY' ? '1500' : '18';
 
-  // TrackXpense Financial Suggestion Cards
-  const suggestionCards = [
-    {
-      icon: TrendUp,
-      title: 'Spending breakdown',
-      subtitle: 'Audit recent expenses across categories',
-      prompt: 'Analyze my spending this week and highlight which categories had the largest expenses'
-    },
-    {
-      icon: Hourglass,
-      title: 'Runway & cashflow',
-      subtitle: 'Check days of runway & burn rate',
-      prompt: 'How many days of financial runway do I have left based on my current balance and burn rate?'
-    },
-    {
-      icon: SpotifyIcon,
-      title: 'Recurring charges',
-      subtitle: 'Review subscriptions & recurring bills',
-      prompt: 'List all my active subscriptions, recurring expenses, and upcoming charges'
-    },
-    {
-      icon: Receipt,
-      title: 'Log an expense',
-      subtitle: 'Quick-record an outflow to your ledger',
-      prompt: `Log an expense: ${activeWalletCurr}${sampleExpenseAmt} for Lunch paid with Cash today`
-    },
-    {
-      icon: Sliders,
-      title: 'Budget health check',
-      subtitle: 'Inspect category spending limits',
-      prompt: 'Check my category budget limits and tell me if any are nearing or exceeding thresholds'
-    }
-  ];
+  // 5 Dynamic Shortcuts ranked by Time of Day & Transaction Frequency (3 visible at a time)
+  const suggestionCards = useMemo(() => {
+    const hour = new Date().getHours();
+    const mealSlot =
+      hour >= 5 && hour < 11
+        ? { label: 'Log Breakfast', category: 'Breakfast' }
+        : hour >= 11 && hour < 16
+          ? { label: 'Log Lunch', category: 'Lunch' }
+          : hour >= 16 && hour < 19
+            ? { label: 'Log Snacks & tea', category: 'Snacks' }
+            : hour >= 19
+              ? { label: 'Log Dinner', category: 'Dinner' }
+              : { label: 'Log a late-night expense', category: 'Snacks' };
+
+    // Most frequent expense category from recent ledger history
+    const freqMap: Record<string, number> = {};
+    (data.transactions || [])
+      .filter(t => t.type === TransactionType.EXPENSE && t.category)
+      .slice(0, 120)
+      .forEach(t => {
+        freqMap[t.category] = (freqMap[t.category] || 0) + 1;
+      });
+    const topCategory = Object.entries(freqMap).sort((a, b) => b[1] - a[1])[0]?.[0];
+
+    const activeEvent = (data.events || []).find(e => e.isActive);
+
+    return [
+      {
+        id: 'time-meal',
+        icon: Receipt,
+        title: mealSlot.label,
+        prompt: `Log an expense: ${activeWalletCurr}${sampleExpenseAmt} for ${mealSlot.category} paid with Cash today`
+      },
+      {
+        id: 'freq-category',
+        icon: TrendUp,
+        title: topCategory
+          ? `Review my ${topCategory} spend this week`
+          : 'Analyze my spending this week',
+        prompt: topCategory
+          ? `Analyze my ${topCategory} spending this week and compare it to my usual average`
+          : 'Analyze my spending this week and highlight which categories had the largest expenses'
+      },
+      activeEvent
+        ? {
+            id: 'active-event',
+            icon: Calendar,
+            title: `Summarize ${activeEvent.name} spend`,
+            prompt: `Summarize my expenses for the active event "${activeEvent.name}" and break them down by category`
+          }
+        : {
+            id: 'runway',
+            icon: Hourglass,
+            title: 'Check my runway & burn rate',
+            prompt: 'How many days of financial runway do I have left based on my current balance and burn rate?'
+          },
+      {
+        id: 'budget-check',
+        icon: Sliders,
+        title: 'Check my category budget limits',
+        prompt: 'Check my category budget limits and tell me if any are nearing or exceeding thresholds'
+      },
+      {
+        id: 'recurring',
+        icon: SpotifyIcon,
+        title: 'Review subscriptions & upcoming bills',
+        prompt: 'List all my active subscriptions, recurring expenses, and upcoming charges'
+      }
+    ];
+  }, [data.transactions, data.events, activeWalletCurr, sampleExpenseAmt]);
+
+  const visibleSuggestions = useMemo(
+    () => suggestionCards.filter(card => !dismissedSuggestions.includes(card.id)).slice(0, 3),
+    [suggestionCards, dismissedSuggestions]
+  );
 
   const isAiEnabled = Boolean(data.settings?.enableAiParsing);
 
@@ -1493,6 +1555,312 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
     );
   }
 
+  const composeBoxContent = (
+    <div className="w-full max-w-2xl mx-auto">
+      {/* Selected Image Preview */}
+      {selectedImage && (
+        <div className="relative inline-block mb-2">
+          <img src={selectedImage} alt="Receipt preview" className="w-12 h-12 object-cover rounded-[6px] border border-[var(--border-default)]" />
+          <button
+            onClick={() => setSelectedImage(null)}
+            className="absolute -top-1.5 -right-1.5 w-4 h-4 bg-black/80 rounded-full text-white flex items-center justify-center hover:bg-red-500 transition-colors cursor-pointer"
+          >
+            <X size={10} />
+          </button>
+        </div>
+      )}
+
+      {/* Tagging autocomplete popover if user types @ */}
+      {tagMenuOpen && (
+        <div className="mb-2 p-1.5 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-[8px] shadow-xl text-[12px] space-y-1">
+          <div className="text-[10px] uppercase font-mono text-[var(--text-muted)] px-2 py-0.5">
+            Tag a wallet or category
+          </div>
+          <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto no-scrollbar">
+            {data.wallets.map(w => (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => handleInsertTag(w.name)}
+                className="px-2 py-1 rounded-[4px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface-hover)] text-[11px] text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <CreditCard size={12} strokeWidth={1.5} />
+                <span>{w.name}</span>
+              </button>
+            ))}
+            {data.categories.slice(0, 6).map(c => (
+              <button
+                key={c.id || c.name}
+                type="button"
+                onClick={() => handleInsertTag(c.name)}
+                className="px-2 py-1 rounded-[4px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface-hover)] text-[11px] text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <FolderSimple size={12} strokeWidth={1.5} />
+                <span>{c.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* The Compose Box: TrackXpense Rounded Identity -> Multi-line Box -> Fullscreen Editor */}
+      <div className="relative w-full">
+        {/* 1. Ambient Diffused Glow Aura */}
+        <div
+          aria-hidden="true"
+          className={`absolute -inset-[2px] sm:-inset-[3px] rounded-[13px] sm:rounded-[15px] blur-[14px] sm:blur-[18px] transition-opacity duration-300 pointer-events-none ${
+            isTypingActive ? 'opacity-70' : 'opacity-0'
+          }`}
+          style={{
+            background: 'linear-gradient(135deg, #F6821F 0%, #FF7A00 25%, #FF3D71 55%, #A855F7 80%, #F6821F 100%)',
+            backgroundSize: '250% 250%',
+            animation: isTypingActive ? 'gradientGlowShift 4s ease infinite' : 'none',
+          }}
+        />
+
+        {/* 2. Crisp 1px Gradient Border Frame */}
+        <div
+          aria-hidden="true"
+          className={`absolute -inset-[1px] rounded-[11px] sm:rounded-[13px] transition-opacity duration-300 pointer-events-none ${
+            isTypingActive ? 'opacity-100' : 'opacity-0'
+          }`}
+          style={{
+            background: 'linear-gradient(135deg, #F6821F 0%, #FF7A00 25%, #FF3D71 55%, #A855F7 80%, #F6821F 100%)',
+            backgroundSize: '250% 250%',
+            animation: isTypingActive ? 'gradientGlowShift 4s ease infinite' : 'none',
+          }}
+        />
+
+        {/* 3. Main Compose Box Interior (Preserves TrackXpense 10px/12px corner rounding, zero white focus ring) */}
+        <div
+          className={`relative z-10 w-full bg-[var(--bg-surface)] rounded-[10px] sm:rounded-[12px] transition-all duration-200 border ${
+            isComposerExpanded
+              ? 'p-3 flex flex-col min-h-[62dvh] sm:min-h-[70dvh]'
+              : isMultiLine
+                ? 'px-3 py-2.5 flex flex-col'
+                : 'px-3 py-2 flex items-center gap-2'
+          } ${
+            isTypingActive
+              ? 'border-transparent shadow-[0_0_24px_rgba(246,130,31,0.18)]'
+              : 'border-[var(--border-default)] hover:border-[var(--accent)]/50 focus-within:border-[var(--accent)]/50'
+          }`}
+        >
+          {/* Top-right Fullscreen Expand / Collapse Button (appears on multi-line or expanded) */}
+          {(isMultiLine || isComposerExpanded) && (
+            <button
+              type="button"
+              onClick={() => {
+                Haptics.light();
+                setIsComposerExpanded(prev => {
+                  const next = !prev;
+                  if (!next && textareaRef.current) {
+                    requestAnimationFrame(() => {
+                      if (!textareaRef.current) return;
+                      textareaRef.current.style.height = '28px';
+                      const h = Math.min(Math.max(textareaRef.current.scrollHeight, 28), 168);
+                      textareaRef.current.style.height = `${h}px`;
+                      setComposerHeight(h);
+                    });
+                  }
+                  return next;
+                });
+                textareaRef.current?.focus();
+              }}
+              title={isComposerExpanded ? 'Collapse editor' : 'Fullscreen'}
+              className="absolute top-2 right-2 z-20 w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] flex items-center justify-center transition-colors cursor-pointer"
+            >
+              {isComposerExpanded ? (
+                <ArrowsInSimple size={14} strokeWidth={1.5} />
+              ) : (
+                <ArrowsOutSimple size={14} strokeWidth={1.5} />
+              )}
+            </button>
+          )}
+
+          {/* Single-line Left Attach Icon (only when in compact 1-line pill mode) */}
+          {!isMultiLine && !isComposerExpanded && (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/5 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+              title="Attach receipt image"
+            >
+              <Paperclip size={15} strokeWidth={1.5} />
+            </button>
+          )}
+
+          {/* Expanding Textarea */}
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            enterKeyHint="send"
+            value={inputText}
+            onChange={handleTextChange}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && isComposerExpanded) {
+                e.preventDefault();
+                setIsComposerExpanded(false);
+                return;
+              }
+              handleKeyDown(e);
+            }}
+            onFocus={() => {
+              setIsFocused(true);
+              if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                if (window.scrollY !== 0) window.scrollTo(0, 0);
+                if (document.documentElement.scrollTop !== 0) document.documentElement.scrollTop = 0;
+                if (document.body.scrollTop !== 0) document.body.scrollTop = 0;
+                if (hasMessages) {
+                  setTimeout(() => scrollToLatestPrompt(lastUserMsgId || undefined, 'smooth'), 120);
+                }
+              }
+            }}
+            onBlur={() => setIsFocused(false)}
+            placeholder="Ask RabbAi or type @ to tag..."
+            className={`input-reset bg-transparent border-0 outline-none text-[13.5px] font-normal text-[var(--text-primary)] placeholder:text-[var(--text-muted)] resize-none leading-relaxed overflow-y-auto py-0.5 ${
+              isComposerExpanded
+                ? 'w-full flex-1 pr-8'
+                : isMultiLine
+                  ? 'w-full max-h-[168px] pr-8'
+                  : 'flex-1 min-w-0 max-h-[28px]'
+            }`}
+            style={{
+              minHeight: '28px',
+              height: isComposerExpanded ? '100%' : `${composerHeight}px`,
+              border: 'none',
+              outline: 'none',
+              boxShadow: 'none',
+              background: 'transparent'
+            }}
+          />
+
+          {/* Compact 1-Line Right Controls OR Multi-line Bottom Toolbar */}
+          {!isMultiLine && !isComposerExpanded ? (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={toggleListening}
+                className={`w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                  isListening
+                    ? 'bg-red-500/25 text-red-400 ring-1 ring-red-500/50 animate-pulse'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/5'
+                }`}
+                title={isListening ? 'Stop listening' : 'Dictate with voice'}
+              >
+                <Microphone size={15} strokeWidth={1.5} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsSupportModalOpen(true)}
+                className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/5 flex items-center justify-center transition-colors cursor-pointer"
+                title="AI settings & shortcuts"
+              >
+                <Faders size={14} strokeWidth={1.5} />
+              </button>
+
+              {(inputText.trim() || selectedImage) && (
+                <button
+                  type="button"
+                  onClick={() => handleSend()}
+                  disabled={isLoading}
+                  className="w-7 h-7 rounded-full bg-[var(--accent)] hover:brightness-110 active:scale-95 text-white flex items-center justify-center disabled:opacity-30 transition-all shadow-sm cursor-pointer animate-in fade-in zoom-in-90 duration-150"
+                  title="Send query"
+                >
+                  <ArrowUp size={14} weight="bold" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center justify-between pt-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/5 transition-colors flex items-center justify-center cursor-pointer"
+                  title="Attach receipt image"
+                >
+                  <Paperclip size={15} strokeWidth={1.5} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleListening}
+                  className={`w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                    isListening
+                      ? 'bg-red-500/25 text-red-400 ring-1 ring-red-500/50 animate-pulse'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/5'
+                  }`}
+                  title={isListening ? 'Stop listening' : 'Dictate with voice'}
+                >
+                  <Microphone size={15} strokeWidth={1.5} />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIsSupportModalOpen(true)}
+                  className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/5 flex items-center justify-center transition-colors cursor-pointer"
+                  title="AI settings & shortcuts"
+                >
+                  <Faders size={14} strokeWidth={1.5} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSend()}
+                  disabled={(!inputText.trim() && !selectedImage) || isLoading}
+                  className="w-7 h-7 rounded-full bg-[var(--accent)] hover:brightness-110 active:scale-95 text-white flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm cursor-pointer"
+                  title="Send query"
+                >
+                  <ArrowUp size={14} weight="bold" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Real-time Voice Listening Prompt */}
+      {isListening && (
+        <div className="flex items-center justify-between px-3 py-1.5 mt-2 bg-red-500/10 border border-red-500/30 rounded-[8px] text-[12px] text-red-400 animate-in fade-in duration-150">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-red-500 animate-ping shrink-0" />
+            <span className="truncate font-medium">Listening... Speak your expense</span>
+          </div>
+          <button
+            type="button"
+            onClick={stopListening}
+            className="text-[11px] bg-red-500/25 hover:bg-red-500/40 text-red-200 px-2.5 py-0.5 rounded-[4px] font-medium cursor-pointer shrink-0 transition-colors"
+          >
+            Done
+          </button>
+        </div>
+      )}
+
+      {isTranscribing && (
+        <div className="flex items-center gap-2 px-3 py-1.5 mt-2 bg-[var(--bg-subtle)] border border-[var(--border-default)] rounded-[8px] text-[12px] text-[var(--text-secondary)] animate-pulse">
+          <Waveform size={14} className="animate-spin text-[var(--accent)] shrink-0" />
+          <span>Transcribing audio with Whisper AI...</span>
+        </div>
+      )}
+
+      {speechError && (
+        <div className="flex items-center justify-between px-3 py-1.5 mt-2 bg-amber-500/10 border border-amber-500/30 rounded-[8px] text-[11.5px] text-amber-300">
+          <span className="min-w-0 pr-2">{speechError}</span>
+          <button
+            type="button"
+            onClick={() => setSpeechError(null)}
+            className="text-[10px] uppercase font-mono text-amber-300 hover:text-white shrink-0 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div 
       className="w-full flex-1 min-h-0 flex flex-col h-full relative overflow-hidden select-none dot-matrix-canvas"
@@ -1505,8 +1873,12 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
           isTypingActive ? 'opacity-100' : 'opacity-0'
         }`}
         style={{
-          maskImage: 'radial-gradient(ellipse 520px 140px at 50% calc(100% - 38px), black 25%, transparent 75%)',
-          WebkitMaskImage: 'radial-gradient(ellipse 520px 140px at 50% calc(100% - 38px), black 25%, transparent 75%)',
+          maskImage: hasMessages
+            ? 'radial-gradient(ellipse 520px 140px at 50% calc(100% - 38px), black 25%, transparent 75%)'
+            : 'radial-gradient(ellipse 520px 160px at 50% 46%, black 25%, transparent 75%)',
+          WebkitMaskImage: hasMessages
+            ? 'radial-gradient(ellipse 520px 140px at 50% calc(100% - 38px), black 25%, transparent 75%)'
+            : 'radial-gradient(ellipse 520px 160px at 50% 46%, black 25%, transparent 75%)',
         }}
       />
 
@@ -1525,73 +1897,129 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
       <div 
         ref={chatContainerRef}
         onScroll={handleChatScroll}
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden w-full max-w-full px-3.5 py-2 relative flex flex-col no-scrollbar z-10 scroll-smooth"
-        style={{
-          overflowAnchor: 'none',
-          WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 40px, black calc(100% - 72px), transparent 100%)',
-          maskImage: 'linear-gradient(to bottom, transparent 0%, black 40px, black calc(100% - 72px), transparent 100%)'
+        onWheel={(e) => {
+          if (e.deltaY < 0) {
+            isUserReadingHistoryRef.current = true;
+          }
         }}
+        onPointerDown={() => {
+          isUserHoldingScrollRef.current = true;
+        }}
+        onPointerUp={() => {
+          isUserHoldingScrollRef.current = false;
+        }}
+        onPointerCancel={() => {
+          isUserHoldingScrollRef.current = false;
+        }}
+        onTouchStart={() => {
+          isUserHoldingScrollRef.current = true;
+        }}
+        onTouchEnd={() => {
+          isUserHoldingScrollRef.current = false;
+        }}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain overflow-x-hidden w-full max-w-full px-3.5 py-2 relative flex flex-col no-scrollbar z-10"
+        style={
+          hasMessages
+            ? {
+                overflowAnchor: 'none',
+                WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 40px, black calc(100% - 72px), transparent 100%)',
+                maskImage: 'linear-gradient(to bottom, transparent 0%, black 40px, black calc(100% - 72px), transparent 100%)'
+              }
+            : { overflowAnchor: 'none' }
+        }
       >
         
-        {/* Landing State: Coins + Greeting + 5 Financial Suggestions */}
+        {/* Landing State: Centered Hero (Icon + Greeting + Compose Box + 3 Dismissible Minimal Shortcuts) */}
         {!hasMessages && (
-          <div className="w-full max-w-2xl mx-auto my-auto flex flex-col items-center justify-center py-1 sm:py-2 space-y-2 sm:space-y-4 animate-in fade-in duration-300">
+          <div className={`w-full max-w-2xl mx-auto my-auto flex flex-col items-center justify-center transition-all duration-200 animate-in fade-in ${
+            isComposerExpanded ? 'py-2 sm:py-4' : 'py-4 sm:py-8 space-y-3 sm:space-y-5'
+          }`}>
             
-            {/* RabbAi Hero Icon */}
-            <div className="relative flex items-center justify-center py-0.5 sm:py-2">
-              <img 
-                src="/rabAi icon.png" 
-                alt="RabbAi" 
-                className={`${isMobile && (isFocused || isKeyboardOpen) ? 'w-10 h-10' : 'w-14 h-14 sm:w-24 sm:h-24'} object-contain select-none transition-all duration-200`} 
-              />
+            {/* RabbAi Hero Icon & Greeting (hidden in Fullscreen compose mode) */}
+            {!isComposerExpanded && (
+              <>
+                <div className="relative flex items-center justify-center py-0.5 sm:py-1">
+                  <img 
+                    src="/rabAi icon.png" 
+                    alt="RabbAi" 
+                    className={`${isMobile && (isFocused || isKeyboardOpen) ? 'w-10 h-10' : 'w-14 h-14 sm:w-20 sm:h-20'} object-contain select-none transition-all duration-200`} 
+                  />
+                </div>
+
+                <div className="text-center space-y-0.5 sm:space-y-1 px-2">
+                  <h2 className="text-[18px] sm:text-[24px] font-semibold text-[var(--text-primary)]">
+                    {greeting.title}
+                  </h2>
+                  <p className="text-[12px] sm:text-[13px] text-[var(--text-secondary)] leading-tight">
+                    {greeting.subtitle}
+                  </p>
+                </div>
+              </>
+            )}
+
+            {/* Centered Compose Box right beneath Greeting (Gemini/Claude blank-state layout) */}
+            <div className="w-full pt-1">
+              {composeBoxContent}
             </div>
 
-            {/* Greeting */}
-            <div className="text-center space-y-0.5 sm:space-y-1 px-2">
-              <h2 className="text-[18px] sm:text-[22px] font-semibold text-[var(--text-primary)]">
-                {greeting.title}
-              </h2>
-              <p className="text-[12px] sm:text-[13px] text-[var(--text-secondary)] leading-tight">
-                {greeting.subtitle}
-              </p>
-            </div>
-
-            {/* 5 Suggestion Pill Cards Stack - Disappears on phone when keyboard/compose box goes up */}
-            <div className={`w-full space-y-1.5 sm:space-y-2 pt-0.5 sm:pt-1 transition-all duration-200 ${
-              isMobile && (isFocused || isKeyboardOpen)
-                ? 'hidden opacity-0 pointer-events-none'
-                : 'block opacity-100'
-            }`}>
-              {suggestionCards.map((card, idx) => {
-                const IconComp = card.icon;
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => handleSend(card.prompt)}
-                    style={{ animationDelay: `${idx * 40}ms` }}
-                    className="w-full p-2 px-2.5 sm:p-2.5 sm:px-3 rounded-[8px] sm:rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-default)] hover:border-[var(--border-active)] flex items-center gap-2.5 sm:gap-3 transition-all cursor-pointer text-left group animate-in fade-in slide-in-from-bottom-2"
-                  >
-                    <IconComp size={15} strokeWidth={1.5} className="text-[var(--text-muted)] group-hover:text-[var(--text-primary)] shrink-0 transition-colors" />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[12px] sm:text-[12.5px] font-medium text-[var(--text-primary)] leading-tight truncate">
-                        {card.title}
-                      </div>
-                      <div className="text-[10.5px] sm:text-[11px] text-[var(--text-muted)] leading-tight truncate mt-0.5">
-                        {card.subtitle}
-                      </div>
+            {/* Fixed-Height Slot for Top 3 of 5 Dynamic Shortcuts (Smooth dismiss & zero layout shift) */}
+            {!isComposerExpanded && !isTallCompose && (
+              <div className={`w-full h-[116px] overflow-hidden pt-1 transition-opacity duration-200 ${
+                isMobile && (isFocused || isKeyboardOpen)
+                  ? 'hidden opacity-0 pointer-events-none'
+                  : 'block opacity-100'
+              }`}>
+                {visibleSuggestions.map((card) => {
+                  const IconComp = card.icon;
+                  const isDismissing = dismissingIds.includes(card.id);
+                  return (
+                    <div
+                      key={card.id}
+                      className={`w-full rounded-[8px] bg-transparent hover:bg-[var(--bg-surface-hover)]/70 flex items-center justify-between gap-2 transition-all duration-200 ease-out overflow-hidden group ${
+                        isDismissing
+                          ? 'opacity-0 max-h-0 -translate-y-1 mb-0 pointer-events-none'
+                          : 'opacity-100 max-h-[36px] translate-y-0 mb-0.5'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSend(card.prompt)}
+                        className="flex-1 min-w-0 px-3 h-[36px] flex items-center gap-2.5 cursor-pointer text-left"
+                      >
+                        <IconComp size={14} strokeWidth={1.5} className="text-[var(--text-muted)] group-hover:text-[var(--text-primary)] shrink-0 transition-colors" />
+                        <span className="text-[13px] font-normal text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] truncate transition-colors">
+                          {card.title}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          Haptics.light();
+                          setDismissingIds(prev => [...prev, card.id]);
+                          setTimeout(() => {
+                            setDismissedSuggestions(prev => [...prev, card.id]);
+                            setDismissingIds(prev => prev.filter(id => id !== card.id));
+                          }, 200);
+                        }}
+                        title="Dismiss suggestion"
+                        aria-label={`Dismiss ${card.title}`}
+                        className="mr-1.5 w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer shrink-0"
+                      >
+                        <X size={12} strokeWidth={1.5} />
+                      </button>
                     </div>
-                  </button>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
 
           </div>
         )}
 
-        {/* Message Stream */}
+        {/* Message Stream (shrink-0 & no overflow-x-hidden so chatContainerRef is the single true scroller) */}
         {hasMessages && (
-          <div className="w-full max-w-2xl mx-auto space-y-5 pt-8 pb-12 sm:pb-14 overflow-x-hidden">
+          <div className="w-full max-w-2xl mx-auto space-y-5 pt-6 pb-28 sm:pb-32 shrink-0">
             {displayMessages.map((msg) => {
               const isUser = msg.sender === 'user';
               
@@ -1642,9 +2070,9 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="max-w-[85%] bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-[12px] px-3.5 py-2.5 space-y-2 shadow-sm text-left break-words">
+                      <div className="max-w-[85%] bg-[var(--bg-subtle)] rounded-[12px] px-3.5 py-2.5 space-y-2 text-left break-words">
                         {msg.imageUrl && (
-                          <div className="rounded-[8px] overflow-hidden border border-[var(--border-default)] max-w-[240px]">
+                          <div className="rounded-[8px] overflow-hidden max-w-[240px]">
                             <img src={msg.imageUrl} alt="Uploaded receipt" className="w-full h-auto object-cover" />
                           </div>
                         )}
@@ -1654,26 +2082,21 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
                       </div>
                     )}
 
-                    {/* User Action Bar: Time, Copy, Edit */}
+                    {/* User Action Bar: Time + Icon-only Copy & Edit with rounded hover */}
                     {!isEditing && (
-                      <div className="flex items-center gap-2 pr-1 text-[10px] text-[var(--text-muted)] opacity-60 group-hover:opacity-100 transition-opacity">
-                        <span className="font-mono">{formatChatTime(msg.timestamp)}</span>
+                      <div className="flex items-center gap-1 pr-0.5 text-[10px] text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition-opacity">
+                        <span className="font-mono mr-1">{formatChatTime(msg.timestamp)}</span>
                         <button
                           type="button"
                           onClick={() => handleCopyMessage(msg.id, msg.text)}
-                          className="flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors cursor-pointer p-0.5"
-                          title="Copy message"
+                          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                          title={copiedMsgId === msg.id ? 'Copied' : 'Copy prompt'}
+                          aria-label="Copy prompt"
                         >
                           {copiedMsgId === msg.id ? (
-                            <>
-                              <Check size={11} className="text-emerald-400" />
-                              <span className="text-emerald-400 text-[10px]">Copied</span>
-                            </>
+                            <Check size={13} className="text-emerald-400" />
                           ) : (
-                            <>
-                              <Copy size={11} strokeWidth={1.5} />
-                              <span>Copy</span>
-                            </>
+                            <Copy size={13} strokeWidth={1.5} />
                           )}
                         </button>
                         <button
@@ -1682,11 +2105,11 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
                             setEditingMsgId(msg.id);
                             setEditText(msg.text);
                           }}
-                          className="flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors cursor-pointer p-0.5"
-                          title="Edit message"
+                          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                          title="Edit prompt"
+                          aria-label="Edit prompt"
                         >
-                          <PencilSimple size={11} strokeWidth={1.5} />
-                          <span>Edit</span>
+                          <PencilSimple size={13} strokeWidth={1.5} />
                         </button>
                       </div>
                     )}
@@ -1725,6 +2148,7 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
                       content={msg.text} 
                       isStreaming={!streamedMessageIds.has(msg.id)}
                       onComplete={() => handleStreamComplete(msg.id)}
+                      onTick={handleStreamTick}
                       charsPerTick={5}
                       tickIntervalMs={24}
                     />
@@ -1919,24 +2343,19 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
                     </div>
                   )}
 
-                  {/* Assistant Actions: Copy & Retry */}
-                  <div className="flex items-center gap-3 pl-[42px] pt-1 text-[11px] text-[var(--text-muted)] opacity-60 group-hover:opacity-100 transition-opacity">
+                  {/* Assistant Actions: Icon-only Copy & Retry with rounded hover */}
+                  <div className="flex items-center gap-1 pl-[38px] pt-1 text-[var(--text-muted)] opacity-70 group-hover:opacity-100 transition-opacity">
                     <button
                       type="button"
                       onClick={() => handleCopyMessage(msg.id, msg.text)}
-                      className="flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors cursor-pointer py-0.5 px-1 rounded hover:bg-white/5"
-                      title="Copy response"
+                      className="w-7 h-7 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                      title={copiedMsgId === msg.id ? 'Copied' : 'Copy response'}
+                      aria-label="Copy response"
                     >
                       {copiedMsgId === msg.id ? (
-                        <>
-                          <Check size={12} className="text-emerald-400" />
-                          <span className="text-emerald-400 text-[11px]">Copied</span>
-                        </>
+                        <Check size={13} className="text-emerald-400" />
                       ) : (
-                        <>
-                          <Copy size={12} strokeWidth={1.5} />
-                          <span>Copy</span>
-                        </>
+                        <Copy size={13} strokeWidth={1.5} />
                       )}
                     </button>
 
@@ -1944,11 +2363,11 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
                       type="button"
                       onClick={() => handleRetry(msg.id)}
                       disabled={isLoading}
-                      className="flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors cursor-pointer py-0.5 px-1 rounded hover:bg-white/5 disabled:opacity-40"
+                      className="w-7 h-7 rounded-full flex items-center justify-center hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer disabled:opacity-40"
                       title="Regenerate response"
+                      aria-label="Regenerate response"
                     >
-                      <ArrowCounterClockwise size={12} strokeWidth={1.5} className={isLoading ? 'animate-spin' : ''} />
-                      <span>Retry</span>
+                      <ArrowCounterClockwise size={13} strokeWidth={1.5} className={isLoading ? 'animate-spin' : ''} />
                     </button>
                   </div>
                 </div>
@@ -1974,230 +2393,44 @@ export const RabbAiView: React.FC<RabbAiViewProps> = ({
 
       </div>
 
-      {/* Centered Scroll-to-Latest Floating Action Pill */}
-      {showScrollLatest && (
-        <div className="absolute left-1/2 -translate-x-1/2 bottom-[88px] sm:bottom-[96px] z-30 pointer-events-auto">
+      {/* Centered Scroll-to-Bottom Floating Action Pill */}
+      {hasMessages && showScrollLatest && (
+        <div className="absolute left-1/2 -translate-x-1/2 bottom-[92px] sm:bottom-[100px] z-30 pointer-events-auto">
           <button
             type="button"
             onClick={() => {
               Haptics.light();
               isUserReadingHistoryRef.current = false;
               setShowScrollLatest(false);
-              dispatchTopAnchorScroll(lastUserMsgId || '', 'smooth');
+              if (chatContainerRef.current) {
+                chatContainerRef.current.scrollTo({
+                  top: chatContainerRef.current.scrollHeight,
+                  behavior: 'smooth'
+                });
+              }
             }}
-            aria-label="Jump to latest exchange"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-default)] hover:border-[var(--border-active)] shadow-lg backdrop-blur-md transition-all duration-200 text-[11px] font-medium cursor-pointer animate-in fade-in slide-in-from-bottom-2 select-none"
+            aria-label="Scroll to bottom"
+            className="w-8 h-8 rounded-full flex items-center justify-center bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-default)] shadow-lg backdrop-blur-md transition-all duration-200 cursor-pointer animate-in fade-in slide-in-from-bottom-2 select-none"
+            title="Scroll to bottom"
           >
-            <ArrowDown size={13} strokeWidth={1.5} />
-            <span>Latest</span>
+            <ArrowDown size={14} strokeWidth={1.5} />
           </button>
         </div>
       )}
 
       {/* ========================================================================= */}
-      {/* CLOUDFLARE COMPOSE BOX (EXACT SCREENSHOT STYLE)                             */}
+      {/* FLOATING BOTTOM COMPOSE BAR (WHEN CONVERSATION HAS MESSAGES)              */}
       {/* ========================================================================= */}
-      <div className="px-3.5 pt-0 pb-[calc(4px+env(safe-area-inset-bottom,0px))] shrink-0 z-20">
-        <div className="w-full max-w-2xl mx-auto">
-          {/* Selected Image Preview */}
-          {selectedImage && (
-            <div className="relative inline-block mb-2">
-              <img src={selectedImage} alt="Receipt preview" className="w-12 h-12 object-cover rounded-[6px] border border-[var(--border-default)]" />
-              <button
-                onClick={() => setSelectedImage(null)}
-                className="absolute -top-1.5 -right-1.5 w-4 h-4 bg-black/80 rounded-full text-white flex items-center justify-center hover:bg-red-500 transition-colors cursor-pointer"
-              >
-                <X size={10} />
-              </button>
-            </div>
-          )}
-
-          {/* Tagging autocomplete popover if user types @ */}
-          {tagMenuOpen && (
-            <div className="mb-2 p-1.5 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-[8px] shadow-xl text-[12px] space-y-1">
-              <div className="text-[10px] uppercase font-mono text-[var(--text-muted)] px-2 py-0.5">
-                Tag a wallet or category
-              </div>
-              <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto no-scrollbar">
-                {data.wallets.map(w => (
-                  <button
-                    key={w.id}
-                    type="button"
-                    onClick={() => handleInsertTag(w.name)}
-                    className="px-2 py-1 rounded-[4px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface-hover)] text-[11px] text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1.5"
-                  >
-                    <CreditCard size={12} strokeWidth={1.5} />
-                    <span>{w.name}</span>
-                  </button>
-                ))}
-                {data.categories.slice(0, 6).map(c => (
-                  <button
-                    key={c.id || c.name}
-                    type="button"
-                    onClick={() => handleInsertTag(c.name)}
-                    className="px-2 py-1 rounded-[4px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface-hover)] text-[11px] text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1.5"
-                  >
-                    <FolderSimple size={12} strokeWidth={1.5} />
-                    <span>{c.name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* The Compose Box with Dynamic Gradient Glow & Lit-up Dots while Typing */}
-          <div className="relative w-full">
-            {/* 1. Ambient Diffused Glow Aura (No scaling to eliminate height jitter) */}
-            <div 
-              aria-hidden="true"
-              className={`absolute -inset-[2px] sm:-inset-[3px] rounded-[13px] sm:rounded-[15px] blur-[14px] sm:blur-[18px] transition-opacity duration-300 pointer-events-none ${
-                isTypingActive ? 'opacity-70' : 'opacity-0'
-              }`}
-              style={{
-                background: 'linear-gradient(135deg, #F6821F 0%, #FF7A00 25%, #FF3D71 55%, #A855F7 80%, #F6821F 100%)',
-                backgroundSize: '250% 250%',
-                animation: isTypingActive ? 'gradientGlowShift 4s ease infinite' : 'none',
-              }}
-            />
-
-            {/* 3. Crisp 1px Gradient Border Frame */}
-            <div 
-              aria-hidden="true"
-              className={`absolute -inset-[1px] rounded-[11px] sm:rounded-[13px] transition-opacity duration-300 pointer-events-none ${
-                isTypingActive ? 'opacity-100' : 'opacity-0'
-              }`}
-              style={{
-                background: 'linear-gradient(135deg, #F6821F 0%, #FF7A00 25%, #FF3D71 55%, #A855F7 80%, #F6821F 100%)',
-                backgroundSize: '250% 250%',
-                animation: isTypingActive ? 'gradientGlowShift 4s ease infinite' : 'none',
-              }}
-            />
-
-            {/* 4. The Main Compose Box Interior (Stable 1px border, transitions colors only) */}
-            <div 
-              className={`relative z-10 w-full bg-[var(--bg-surface)] rounded-[10px] sm:rounded-[12px] p-2 sm:p-2.5 transition-colors duration-200 border ${
-                isTypingActive 
-                  ? 'border-transparent shadow-[0_0_24px_rgba(246,130,31,0.2)]' 
-                  : 'border-[var(--accent)]/40 hover:border-[var(--accent)]/70'
-              }`}
-            >
-              
-              {/* Expanding Textarea (Locked 28px height to eliminate height jitter) */}
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                value={inputText}
-                onChange={handleTextChange}
-                onKeyDown={handleKeyDown}
-                onFocus={() => {
-                  setIsFocused(true);
-                  if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                    if (window.scrollY !== 0) window.scrollTo(0, 0);
-                    if (document.documentElement.scrollTop !== 0) document.documentElement.scrollTop = 0;
-                    if (document.body.scrollTop !== 0) document.body.scrollTop = 0;
-                    if (hasMessages) {
-                      setTimeout(() => scrollToLatestPrompt(lastUserMsgId || undefined, 'smooth'), 120);
-                    }
-                  }
-                }}
-                onBlur={() => setIsFocused(false)}
-                placeholder="Type @ to tag a resource or ? for shortcuts"
-                className="input-reset w-full bg-transparent border-0 outline-none text-[13px] font-normal text-[var(--text-primary)] placeholder:text-[var(--text-muted)] resize-none leading-relaxed overflow-y-auto max-h-[140px] py-0.5"
-                style={{ minHeight: '28px', height: '28px', border: 'none', outline: 'none', boxShadow: 'none', background: 'transparent' }}
-              />
-
-            {/* Bottom Toolbar inside the box */}
-            <div className="flex items-center justify-between pt-1.5 sm:pt-2">
-              
-              {/* Left: Attachment Paperclip + Voice Mic */}
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="h-[28px] px-2 sm:h-[24px] sm:px-1.5 rounded-[4px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/5 transition-colors flex items-center gap-1 text-[11px] cursor-pointer"
-                  title="Attach receipt image"
-                >
-                  <Paperclip size={13} strokeWidth={1.5} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleListening}
-                  className={`h-[28px] w-[28px] sm:h-[24px] sm:w-[24px] rounded-[6px] flex items-center justify-center transition-all cursor-pointer ${
-                    isListening
-                      ? 'bg-red-500/25 text-red-400 ring-1 ring-red-500/50 animate-pulse'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/5'
-                  }`}
-                  title={isListening ? 'Stop listening' : 'Dictate with voice (mobile supported)'}
-                >
-                  <Microphone size={15} strokeWidth={1.5} />
-                </button>
-              </div>
-
-              {/* Right: Settings/Shortcuts & Orange Circular Send Button */}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsSupportModalOpen(true)}
-                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1 transition-colors cursor-pointer"
-                  title="AI settings & shortcuts"
-                >
-                  <Faders size={14} strokeWidth={1.5} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSend()}
-                  disabled={(!inputText.trim() && !selectedImage) || isLoading}
-                  className="w-7 h-7 rounded-full bg-[var(--accent)] hover:brightness-110 active:scale-95 text-white flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm cursor-pointer"
-                  title="Send query"
-                >
-                  <ArrowUp size={14} weight="bold" />
-                </button>
-              </div>
-
-            </div>
+      {hasMessages && (
+        <div className="absolute bottom-0 inset-x-0 px-3.5 pt-8 pb-[calc(8px+env(safe-area-inset-bottom,0px))] bg-gradient-to-t from-[var(--bg-page)] via-[var(--bg-page)]/90 to-transparent pointer-events-none z-20">
+          <div className="pointer-events-auto">
+            {composeBoxContent}
+            <p className="text-center text-[10.5px] text-[var(--text-muted)] mt-1.5 select-none">
+              RabbAi can make mistakes. Verify financial totals.
+            </p>
           </div>
         </div>
-
-          {/* Real-time Voice Listening Prompt */}
-          {isListening && (
-            <div className="flex items-center justify-between px-3 py-1.5 mt-2 bg-red-500/10 border border-red-500/30 rounded-[8px] text-[12px] text-red-400 animate-in fade-in duration-150">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="w-2 h-2 rounded-full bg-red-500 animate-ping shrink-0" />
-                <span className="truncate font-medium">Listening... Speak your expense</span>
-              </div>
-              <button
-                type="button"
-                onClick={stopListening}
-                className="text-[11px] bg-red-500/25 hover:bg-red-500/40 text-red-200 px-2.5 py-0.5 rounded-[4px] font-medium cursor-pointer shrink-0 transition-colors"
-              >
-                Done
-              </button>
-            </div>
-          )}
-
-          {isTranscribing && (
-            <div className="flex items-center gap-2 px-3 py-1.5 mt-2 bg-[var(--bg-subtle)] border border-[var(--border-default)] rounded-[8px] text-[12px] text-[var(--text-secondary)] animate-pulse">
-              <Waveform size={14} className="animate-spin text-[var(--accent)] shrink-0" />
-              <span>Transcribing audio with Whisper AI...</span>
-            </div>
-          )}
-
-          {speechError && (
-            <div className="flex items-center justify-between px-3 py-1.5 mt-2 bg-amber-500/10 border border-amber-500/30 rounded-[8px] text-[11.5px] text-amber-300">
-              <span className="min-w-0 pr-2">{speechError}</span>
-              <button 
-                type="button" 
-                onClick={() => setSpeechError(null)}
-                className="text-[10px] uppercase font-mono text-amber-300 hover:text-white shrink-0 cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+      )}
 
       {/* ========================================================================= */}
       {/* SUPPORT & FAQ MODAL                                                       */}

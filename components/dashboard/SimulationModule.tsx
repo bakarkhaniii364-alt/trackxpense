@@ -15,7 +15,9 @@ import {
 } from '@phosphor-icons/react';
 import { formatMoney } from '../../utils/formatters';
 import { PredictiveEngine } from '../../services/PredictiveEngine';
+import { GuardrailsEngine } from '../../services/GuardrailsEngine';
 import { Haptics } from '../../services/haptics';
+import { GlassSelect } from '../shared/CommonUI';
 
 interface SimulationModuleProps {
   isOpen: boolean;
@@ -33,7 +35,19 @@ export const SimulationModule: React.FC<SimulationModuleProps> = ({
   const [scenarioType, setScenarioType] = useState<ScenarioType>('EXPENSE');
   const [amount, setAmount] = useState<string>('500');
   const [note, setNote] = useState<string>('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('');
   const [timeHorizonMonths, setTimeHorizonMonths] = useState<number>(3);
+
+  const expenseCategories = useMemo(
+    () => (data.categories || []).filter(c => c.type === TransactionType.EXPENSE && c.name !== 'Transfer'),
+    [data.categories]
+  );
+
+  const parsedAmountPreview = Math.max(0, parseFloat(amount) || 0);
+  const preSpend = useMemo(
+    () => GuardrailsEngine.simulatePreSpend(data, parsedAmountPreview, selectedCategory || undefined),
+    [data, parsedAmountPreview, selectedCategory]
+  );
 
   if (!isOpen) return null;
 
@@ -51,21 +65,27 @@ export const SimulationModule: React.FC<SimulationModuleProps> = ({
     .filter(t => t.type === TransactionType.EXPENSE)
     .reduce((sum, t) => sum + t.amount, 0);
   const currentBalance = currentTotalIncome - currentTotalExpense;
-  const currentRunway = PredictiveEngine.getRunwayDays(data, currentBalance);
 
-  // Daily burn rate
-  const past30DaysTxs = walletTxs.filter(t => {
-    const diff = (Date.now() - new Date(t.date).getTime()) / (1000 * 60 * 60 * 24);
-    return diff <= 30 && t.type === TransactionType.EXPENSE;
-  });
-  const past30DaysSpend = past30DaysTxs.reduce((sum, t) => sum + t.amount, 0);
-  const avgDailyBurn = past30DaysSpend > 0 ? past30DaysSpend / 30 : 50;
+  // Use the exact same baseline burn rate for current and simulated runway
+  // so expenses always reduce runway and income always increases it.
+  const baseDailyBurn = PredictiveEngine.getDailyBurnRate(data);
+  const effectiveDailyBurn =
+    baseDailyBurn > 0
+      ? baseDailyBurn
+      : currentBalance > 0
+        ? currentBalance / 90
+        : (data.profile?.dailyGoal > 0 ? data.profile.dailyGoal : 50);
+
+  const currentRunway =
+    currentBalance <= 0
+      ? 0
+      : Math.max(0, Math.min(365, Math.floor(currentBalance / effectiveDailyBurn)));
 
   // Simulation calculations
   const parsedAmount = Math.max(0, parseFloat(amount) || 0);
 
   let simBalance = currentBalance;
-  let simulatedDailyBurn = avgDailyBurn;
+  let simulatedDailyBurn = effectiveDailyBurn;
 
   if (scenarioType === 'EXPENSE') {
     simBalance = currentBalance - parsedAmount;
@@ -74,12 +94,15 @@ export const SimulationModule: React.FC<SimulationModuleProps> = ({
   } else if (scenarioType === 'RECURRING') {
     // Recurring monthly bill
     simBalance = currentBalance - (parsedAmount * timeHorizonMonths);
-    simulatedDailyBurn = avgDailyBurn + (parsedAmount / 30);
+    simulatedDailyBurn = effectiveDailyBurn + (parsedAmount / 30);
   } else {
     simBalance = currentBalance - parsedAmount;
   }
 
-  const simRunway = Math.max(0, Math.round(simBalance / (simulatedDailyBurn || 1)));
+  const simRunway =
+    simBalance <= 0
+      ? 0
+      : Math.max(0, Math.min(365, Math.floor(simBalance / (simulatedDailyBurn || 1))));
   const runwayDelta = simRunway - currentRunway;
   const balanceDelta = simBalance - currentBalance;
 
@@ -103,7 +126,7 @@ export const SimulationModule: React.FC<SimulationModuleProps> = ({
           <div className="flex items-center gap-2">
             <Lightning size={16} strokeWidth={1.5} className="text-[var(--accent)]" />
             <h2 className="text-[14px] font-medium text-[var(--text-primary)] tracking-tight">
-              What-If Scenario Simulator
+              Can I Afford This? — Pre-Spend Simulator
             </h2>
           </div>
           <button 
@@ -199,6 +222,24 @@ export const SimulationModule: React.FC<SimulationModuleProps> = ({
             </div>
           </div>
 
+          {/* Optional Category for Pacing Check (One-Off Expense) */}
+          {scenarioType === 'EXPENSE' && (
+            <div className="space-y-1.5">
+              <label className="text-[10px] uppercase tracking-[0.06em] font-medium text-[var(--text-muted)]">
+                Category (optional — checks monthly pacing)
+              </label>
+              <GlassSelect
+                value={selectedCategory}
+                onChange={setSelectedCategory}
+                searchable={false}
+                options={[
+                  { value: '', label: 'Any category (general spend)' },
+                  ...expenseCategories.map(c => ({ value: c.name, label: c.name }))
+                ]}
+              />
+            </div>
+          )}
+
           {/* Description / Note */}
           <div className="space-y-1.5">
             <label className="text-[10px] uppercase tracking-[0.06em] font-medium text-[var(--text-muted)]">
@@ -249,6 +290,85 @@ export const SimulationModule: React.FC<SimulationModuleProps> = ({
               </div>
             </div>
           </div>
+
+          {/* 4-Metric Pre-Spend Guardrail Breakdown (Expense Mode) */}
+          {scenarioType === 'EXPENSE' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="p-3 rounded-[8px] bg-[var(--bg-page)] border border-[var(--border-default)] space-y-0.5">
+                <span className="text-[10px] uppercase tracking-[0.06em] font-medium text-[var(--text-muted)]">
+                  Daily safe limit impact
+                </span>
+                <div className="text-[14px] font-semibold font-mono text-[var(--text-primary)]">
+                  {formatMoney(preSpend.dailySafeBefore, currency)} → {formatMoney(preSpend.dailySafeAfter, currency)}/d
+                </div>
+                <div className="text-[11px] font-mono text-[var(--status-error-fg)]">
+                  -{formatMoney(preSpend.dailySafeDrop, currency)}/day for rest of cycle
+                </div>
+              </div>
+
+              <div className="p-3 rounded-[8px] bg-[var(--bg-page)] border border-[var(--border-default)] space-y-0.5">
+                <span className="text-[10px] uppercase tracking-[0.06em] font-medium text-[var(--text-muted)]">
+                  Dual runway impact
+                </span>
+                <div className="text-[13px] font-mono text-[var(--text-primary)]">
+                  Lifestyle: <span className="font-semibold">{preSpend.lifestyleAfter}d</span>{' '}
+                  <span className="text-[var(--status-error-fg)]">(-{preSpend.lifestyleDaysLost}d)</span>
+                </div>
+                <div className="text-[13px] font-mono text-[var(--text-secondary)]">
+                  Survival: <span className="font-semibold text-[var(--text-primary)]">{preSpend.survivalAfter}d</span>{' '}
+                  <span className="text-[var(--status-warning-fg)]">(-{preSpend.survivalDaysLost}d)</span>
+                </div>
+              </div>
+
+              {preSpend.categoryPacing && (
+                <div className="p-3 rounded-[8px] bg-[var(--bg-page)] border border-[var(--border-default)] space-y-0.5">
+                  <span className="text-[10px] uppercase tracking-[0.06em] font-medium text-[var(--text-muted)]">
+                    {preSpend.categoryPacing.category} pacing
+                  </span>
+                  {preSpend.categoryPacing.hasCap ? (
+                    <>
+                      <div className="text-[13.5px] font-semibold font-mono text-[var(--text-primary)]">
+                        {preSpend.categoryPacing.pctAfter}% of cap vs {preSpend.categoryPacing.monthElapsedPct}% month
+                      </div>
+                      <div
+                        className={`text-[11px] ${
+                          preSpend.categoryPacing.breaksCap
+                            ? 'text-[var(--status-error-fg)]'
+                            : preSpend.categoryPacing.breaksPace
+                              ? 'text-[var(--status-warning-fg)]'
+                              : 'text-[var(--status-success-fg)]'
+                        }`}
+                      >
+                        {preSpend.categoryPacing.breaksCap
+                          ? `Exceeds monthly cap (${formatMoney(preSpend.categoryPacing.cap, currency)})`
+                          : preSpend.categoryPacing.breaksPace
+                            ? 'Ahead of monthly pace'
+                            : 'Within monthly pace'}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-[12px] text-[var(--text-secondary)]">
+                      No monthly cap set for {preSpend.categoryPacing.category}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {preSpend.topGoalImpact && (
+                <div className="p-3 rounded-[8px] bg-[var(--bg-page)] border border-[var(--border-default)] space-y-0.5">
+                  <span className="text-[10px] uppercase tracking-[0.06em] font-medium text-[var(--text-muted)]">
+                    Top priority goal slip
+                  </span>
+                  <div className="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
+                    {preSpend.topGoalImpact.goalName}
+                  </div>
+                  <div className="text-[11px] font-mono text-[var(--status-warning-fg)]">
+                    Slips by ~{preSpend.topGoalImpact.slipDays} {preSpend.topGoalImpact.slipDays === 1 ? 'day' : 'days'} if covered from savings
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Safety Verdict Card */}
           <div className={`p-3.5 rounded-[8px] border flex items-start gap-3 transition-all ${

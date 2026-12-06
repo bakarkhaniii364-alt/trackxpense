@@ -19,7 +19,10 @@ import {
   SignOut,
   Trash,
   X,
-  Sparkle
+  Sparkle,
+  Flag,
+  ChalkboardTeacher,
+  Target
 } from '@phosphor-icons/react';
 import { AiStarIcon } from './shared/AiStarIcon';
 import { SpotifyIcon } from './shared/SpotifyIcon';
@@ -223,17 +226,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Quick Search Bar */}
-        <div className="px-3 pt-1 pb-1 overflow-hidden">
+        <div className="px-3 pt-3.5 pb-1.5 overflow-hidden">
           <button
             onClick={() => {
               if (onOpenCommandPalette) onOpenCommandPalette();
               if (!isStatic) onClose();
             }}
             title="Quick search (Ctrl+K)"
-            className="w-full h-[32px] flex items-center rounded-[6px] text-[12px] bg-[var(--bg-subtle)]/60 border border-[var(--border-default)] hover:border-[var(--border-active)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors cursor-pointer overflow-hidden"
+            className={`w-full h-[34px] flex items-center rounded-[6px] text-[12px] transition-colors cursor-pointer overflow-hidden ${
+              isCollapsed
+                ? 'bg-transparent border border-transparent hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                : 'bg-[var(--bg-subtle)]/60 border border-[var(--border-default)] hover:border-[var(--border-active)] text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+            }`}
           >
             <div className="w-9 h-9 flex items-center justify-center shrink-0">
-              <MagnifyingGlass size={14} weight="regular" />
+              <MagnifyingGlass size={16} weight="regular" />
             </div>
             <div className={`flex-1 flex items-center justify-between whitespace-nowrap pr-2 transition-opacity duration-200 ${isCollapsed ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
               <span>Quick search...</span>
@@ -256,7 +263,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }]
                 : []),
               { id: 'history', label: 'Transactions', icon: Pulse, btnRef: historyRef },
+              {
+                id: 'events',
+                label: 'Events',
+                icon: Flag,
+                badge: (data.events || []).some(e => e.isActive) ? 'LIVE' : undefined
+              },
               { id: 'analytics', label: 'Analytics', icon: TrendUp, btnRef: analyticsRef },
+              { id: 'income', label: 'Income Streams', icon: ChalkboardTeacher },
+              { id: 'goals', label: 'Goal Buckets', icon: Target },
               { id: 'debts', label: 'Debts & Loans', icon: HandCoins, btnRef: debtsRef },
               { id: 'control', label: 'Budgets & Categories', icon: Sliders },
               { id: 'provisions', label: 'Upcoming Expenses', icon: Calendar },

@@ -35,7 +35,7 @@ export class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen w-full bg-[var(--bg-page)] text-[var(--text-primary)] flex items-center justify-center p-6 select-none font-sans">
+        <div className="min-h-[100dvh] w-full bg-[var(--bg-page)] text-[var(--text-primary)] flex items-center justify-center p-6 pt-[calc(1.5rem+env(safe-area-inset-top,0px))] pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] font-sans">
           <div className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-[12px] p-6 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150">
             
             {/* Header with unboxed warning icon */}

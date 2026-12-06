@@ -3,8 +3,8 @@
   "short_name": "TrackXpense",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#6366F1",
+  "background_color": "#030303",
+  "theme_color": "#030303",
   "description": "High-density financial intelligence workstation.",
   "icons": [
     {

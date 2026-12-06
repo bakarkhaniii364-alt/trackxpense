@@ -1,5 +1,48 @@
 # TrackXpense — Full Platform Plan
 
+## Scope & Design Direction (Updated)
+- **Keep & improve the current UI/UX:** No layout overhaul. All new capabilities integrate cleanly into existing TrackXpense screens, modals, `LayerCard` containers, and `CommonUI.tsx` primitives.
+- **Explicitly excluded:** People & Organizations unified ledgers, Holding Pools (group treasuries), and roommate bill-splitting workflows are out of scope (existing lightweight `DebtView` stays as-is).
+
+---
+
+## Ledger & Intelligence Roadmap (Phases 1–5)
+
+### Phase 1 — Ledger Core & Real-World Capture (Completed)
+- **Wallet `includeInSpendable` flag:** Separate daily liquid wallets (Cash, bKash, Nagad, Bank) from dedicated savings wallets.
+- **Transfers with MFS Fee auto-split:** Optional transfer/cash-out fee field on `TRANSFER` that automatically logs an `MFS Fees` expense from the source wallet.
+- **Split-Source Payments:** Pay a single expense across 2+ physical wallets (e.g. ৳1,200 bKash + ৳800 Cash), linked via `splitGroupId`.
+- **Pocket Check (Cash Drift Reconciliation):** Enter actual wallet cash in hand and post a single adjustment to `Unaccounted` without distorting food/transport stats.
+- **Refunds & Cashbacks (`isRefund`):** Attach refunds/cashbacks to an expense category (and optional original transaction) so they credit the wallet while reducing category spend instead of inflating income.
+- **Category & Transaction Metadata Foundations:** `CategoryItem.isEssential`, `BudgetConfig.monthEndPolicy` (`reset` | `rollover` | `sweep`), and `Transaction.isOutlier` (respected by baseline burn/runway math).
+- **Onboarding Enhancement:** Optional multi-wallet starting balances and essential vs. lifestyle daily burn estimates for cold-start runway.
+
+### Phase 2 — Irregular Income Streams & Confirmation-First Recurring Bills (Completed)
+- **Isolated `IncomeEngine` domain service (`services/IncomeEngine.ts`):**
+  - `calendar` streams (fixed monthly/weekly allowance or salary)
+  - `milestone` streams (e.g. 12-class tuitions with `+1 Class` timestamp logging and rolling classes/week payday projection)
+  - `project` streams (freelance deliverables with staged payments like 50% advance / 50% delivery and linked project expenses for net profit)
+  - Real-world disruptions: **Pause Stream**, **Partial Payout** (tracks `pendingAmount`), **Class Rollover** (`14/12` rolls `2` classes into next cycle), and **Close / Prorate** mid-cycle.
+- **Income Streams View & Dashboard Widget:** Dedicated view (`IncomeStreamsView`) + quick `+1 Class` / next-payday widget on the dashboard.
+- **Confirmation-First Recurring Bills:** Optional `autoLog` (default off for new rules) with one-tap **Confirm & Log** / **Skip** for due bills in `SubscriptionManager` and Dashboard.
+
+### Phase 3 — Virtual Goal Buckets & Daily Guardrails (Completed)
+- Virtual sinking-fund buckets inside liquid wallets (dynamic weekly catch-up math, `Spend from Bucket` without double-counting, over/under-budget release, emergency raid prompt).
+- Safe-to-Spend formula (`Liquid Wallets - Buckets - Upcoming Bills`) divided by days to next projected inflow (with no-payday fallback horizon).
+- Dual Runway (Lifestyle vs. Survival using `isEssential` categories + 14-day cold-start blending).
+- Pre-Spend Impact Simulator ("Can I Afford This?") showing Daily Safe Limit drop, dual runway impact, category pacing, and top goal slip days.
+
+### Phase 4 — Habit Intelligence & Month-End Pacing (Completed)
+- Category pacing (`% of cap spent` vs `% of month elapsed`) and month-end `reset` / `rollover` / `sweep` execution.
+- Month-over-month Event Frequency vs. Intensity chart, 3-month rolling baseline, chart-level outlier toggle, and weekday/weekend + time-of-day trigger heatmap.
+
+### Phase 5 — Daily Ergonomics & Polish (Completed)
+- Natural quick-text wallet detection (`bkash`, `cash`), custom one-tap presets on dashboard, monthly backup reminder, and persistent soft-delete undo bin.
+
+---
+
+## Platform Architecture (Original Foundation Reference)
+
 ## What you're building
 
 A personal finance app that works as:

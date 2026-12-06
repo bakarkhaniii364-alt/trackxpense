@@ -146,9 +146,9 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
       const selectedIdx = filteredOptions.findIndex(o => o.value === value);
       setHighlightedIndex(selectedIdx >= 0 ? selectedIdx : 0);
 
-      // Auto-focus search on desktop/non-touch
-      const isTouch = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
-      if (isSearchEnabled && !isTouch) {
+      // Auto-focus search only on fine-pointer devices (capability query over touch sniffing)
+      const isFinePointer = typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches;
+      if (isSearchEnabled && isFinePointer) {
         requestAnimationFrame(() => {
           searchInputRef.current?.focus();
         });
@@ -182,7 +182,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
     };
 
     document.addEventListener('mousedown', handleOutsideClick);
-    document.addEventListener('touchstart', handleOutsideClick);
+    document.addEventListener('touchstart', handleOutsideClick, { passive: true });
     return () => {
       document.removeEventListener('mousedown', handleOutsideClick);
       document.removeEventListener('touchstart', handleOutsideClick);
@@ -302,7 +302,9 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         <div
           ref={menuRef}
           onKeyDown={handleKeyDown}
-          className="fixed z-[999999] flex flex-col bg-[var(--bg-surface)] border border-[var(--border-default)] ring-1 ring-[var(--border-strong)] rounded-[8px] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.4)] animate-in fade-in duration-100"
+          className={`fixed z-[999999] flex flex-col bg-[var(--bg-surface)] border border-[var(--border-default)] ring-1 ring-[var(--border-strong)] rounded-[8px] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.4)] animate-in fade-in duration-100 ${
+            coords.openUpwards ? 'origin-bottom' : 'origin-top'
+          }`}
           style={{
             top: coords.top !== undefined ? `${coords.top}px` : undefined,
             bottom: coords.bottom !== undefined ? `${coords.bottom}px` : undefined,

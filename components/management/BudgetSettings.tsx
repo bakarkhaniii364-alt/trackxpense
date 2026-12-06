@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { AppData, TransactionType, CategoryItem } from '../../types';
+import { AppData, TransactionType, CategoryItem, MonthEndPolicy } from '../../types';
+import { PacingAndHabitsEngine } from '../../services/PacingAndHabitsEngine';
 import {
   Trash as Trash2,
   Shield,
@@ -77,12 +78,16 @@ export const BudgetSettings: React.FC<BudgetSettingsProps> = ({
   const [budgetCat, setBudgetCat] = useState('');
   const [budgetLimit, setBudgetLimit] = useState('');
   const [budgetPeriod, setBudgetPeriod] = useState<'DAILY' | 'MONTHLY'>('MONTHLY');
+  const [budgetMonthEndPolicy, setBudgetMonthEndPolicy] = useState<MonthEndPolicy>('reset');
+  const [budgetSweepBucketId, setBudgetSweepBucketId] = useState<string>('');
+  const [monthCloseNotice, setMonthCloseNotice] = useState<string | null>(null);
   const [editingCat, setEditingCat] = useState<string | null>(null);
 
   // Category State
   const [newCatName, setNewCatName] = useState('');
   const [newCatType, setNewCatType] = useState<TransactionType>(TransactionType.EXPENSE);
   const [newCatColor, setNewCatColor] = useState(COLOR_PRESETS[0]);
+  const [newCatEssential, setNewCatEssential] = useState(false);
 
   // Per-category transaction totals & entry counts
   const categoryStats = useMemo(() => {
@@ -165,16 +170,25 @@ export const BudgetSettings: React.FC<BudgetSettingsProps> = ({
     if (!budgetCat || !budgetLimit) return;
     const limit = parseFloat(budgetLimit);
     if (limit > 0) {
+      const existing = data.settings.budgetLimits?.[budgetCat];
       updateData({
         settings: { 
           ...data.settings, 
           budgetLimits: { 
               ...(data.settings.budgetLimits || {}), 
-              [budgetCat]: { limit, period: budgetPeriod } 
+              [budgetCat]: {
+                limit,
+                period: budgetPeriod,
+                monthEndPolicy: budgetMonthEndPolicy,
+                rolloverAmount: typeof existing === 'object' ? existing?.rolloverAmount : 0,
+                sweepTargetBucketId: budgetMonthEndPolicy === 'sweep' ? (budgetSweepBucketId || undefined) : undefined
+              }
           } 
         }
       });
       setBudgetLimit('');
+      setBudgetMonthEndPolicy('reset');
+      setBudgetSweepBucketId('');
       setEditingCat(null);
       setIsAddBudgetModalOpen(false);
     }
@@ -185,7 +199,31 @@ export const BudgetSettings: React.FC<BudgetSettingsProps> = ({
       setBudgetCat(cat);
       setBudgetLimit(limit.toString());
       setBudgetPeriod(period);
+      const existing = data.settings.budgetLimits?.[cat];
+      setBudgetMonthEndPolicy(existing?.monthEndPolicy || 'reset');
+      setBudgetSweepBucketId(existing?.sweepTargetBucketId || '');
       setIsAddBudgetModalOpen(true);
+  };
+
+  const handleRunMonthEndClose = () => {
+    const now = new Date();
+    const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const res = PacingAndHabitsEngine.runMonthEndClose(data, monthKey);
+    updateData({
+      settings: {
+        ...data.settings,
+        budgetLimits: res.updatedBudgetLimits,
+        lastMonthClosed: monthKey
+      },
+      goalBuckets: res.updatedGoalBuckets
+    });
+    const parts: string[] = [];
+    if (res.totalRolledOver > 0) parts.push(`Rolled over ${formatMoney(res.totalRolledOver, data.settings.currencySymbol)}`);
+    if (res.totalSwept > 0) parts.push(`Swept ${formatMoney(res.totalSwept, data.settings.currencySymbol)} to goals`);
+    setMonthCloseNotice(
+      parts.length > 0 ? `Month-end close (${monthKey}): ${parts.join(' · ')}` : `Month-end close (${monthKey}) applied.`
+    );
+    setTimeout(() => setMonthCloseNotice(null), 6000);
   };
 
   const removeBudget = (cat: string) => {
@@ -202,9 +240,11 @@ export const BudgetSettings: React.FC<BudgetSettingsProps> = ({
       type: newCatType,
       color: newCatColor,
       isSystem: false,
+      isEssential: newCatType === TransactionType.EXPENSE ? newCatEssential : false
     };
     updateData({ categories: [...(data.categories || []), newCat] });
     setNewCatName('');
+    setNewCatEssential(false);
     setNewCatColor(COLOR_PRESETS[Math.floor(Math.random() * COLOR_PRESETS.length)]);
     setIsAddCategoryModalOpen(false);
   };
@@ -385,67 +425,141 @@ export const BudgetSettings: React.FC<BudgetSettingsProps> = ({
         <div className="space-y-4 animate-in fade-in duration-300">
           
           {/* Cloudflare-Style Section Header Outside Card */}
-          <div className="flex items-center justify-between pb-2">
-            <div>
+          <div className="flex items-start justify-between gap-3 pb-2">
+            <div className="min-w-0">
               <h2 className="text-xl font-semibold text-[var(--text-primary)]">Budgets</h2>
-              <p className="text-xs text-[var(--text-secondary)] mt-0.5">Set daily or monthly spending limits per category to keep your budget on track.</p>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">Set daily or monthly spending limits per category with reset, rollover, or goal-sweep policies.</p>
             </div>
-            <button
-              onClick={() => {
-                setEditingCat(null);
-                setBudgetLimit('');
-                setIsAddBudgetModalOpen(true);
-              }}
-              className="btn btn--secondary h-[32px] px-3.5 text-[12px] flex items-center gap-1.5 shrink-0"
-            >
-              <Plus size={14} strokeWidth={1.5} />
-              <span>Add budget</span>
-            </button>
+            {activeBudgets.length > 0 && (
+              <div className="flex items-center gap-2 shrink-0">
+                {activeBudgets.some(([_, cfg]) => cfg.period === 'MONTHLY') && (
+                  <button
+                    type="button"
+                    onClick={handleRunMonthEndClose}
+                    className="btn btn--outline h-[32px] px-3 text-[12px] hidden sm:inline-flex"
+                    title="Execute month-end reset, rollover, and goal-sweep rules"
+                  >
+                    Run month-end close
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setEditingCat(null);
+                    setBudgetLimit('');
+                    setBudgetMonthEndPolicy('reset');
+                    setBudgetSweepBucketId('');
+                    setIsAddBudgetModalOpen(true);
+                  }}
+                  className="btn btn--secondary h-[32px] px-3 text-[12px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Plus size={14} strokeWidth={1.5} />
+                  <span>Add budget</span>
+                </button>
+              </div>
+            )}
           </div>
+
+          {monthCloseNotice && (
+            <div className="px-3.5 py-2.5 rounded-[8px] bg-[var(--status-success-bg)] border border-[var(--status-success-fg)]/30 text-[12.5px] text-[var(--status-success-fg)] font-medium">
+              {monthCloseNotice}
+            </div>
+          )}
 
           {/* Content Area */}
           {activeBudgets.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {activeBudgets.map(([cat, config]) => (
-                <div 
-                  key={cat} 
-                  className="bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] px-5 py-4 rounded-[8px] flex items-center justify-between group"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div 
-                      className={`w-9 h-9 rounded-[8px] flex items-center justify-center text-[11px] font-semibold ${
-                        config.period === 'DAILY' 
-                          ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20' 
-                          : 'bg-[var(--accent-bg-soft)] text-[var(--accent)] border border-[var(--accent)]/20'
-                      }`}
-                    >
-                      {config.period === 'DAILY' ? 'D' : 'M'}
+              {activeBudgets.map(([cat, config]) => {
+                const todayKey = new Date().toISOString().split('T')[0];
+                const monthKey = todayKey.slice(0, 7);
+                const spentInCycle = (data.transactions || [])
+                  .filter(t => {
+                    if (data.currentWalletId && t.walletId !== data.currentWalletId) return false;
+                    if (t.type !== TransactionType.EXPENSE || t.category !== cat) return false;
+                    return config.period === 'DAILY'
+                      ? (t.date || '').startsWith(todayKey)
+                      : (t.date || '').startsWith(monthKey);
+                  })
+                  .reduce((sum, t) => sum + t.amount, 0);
+                const pctUsed = config.limit > 0 ? Math.round((spentInCycle / config.limit) * 100) : 0;
+                const isExceeded = spentInCycle > config.limit;
+                const isNearing = !isExceeded && pctUsed >= 80;
+                const remaining = Math.max(0, config.limit - spentInCycle);
+
+                return (
+                  <div 
+                    key={cat} 
+                    className="bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] px-5 py-4 rounded-[8px] flex flex-col gap-3 group"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div 
+                          className={`w-8 h-8 rounded-[6px] flex items-center justify-center text-[11px] font-semibold shrink-0 ${
+                            config.period === 'DAILY' 
+                              ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20' 
+                              : 'bg-[var(--accent-bg-soft)] text-[var(--accent)] border border-[var(--accent)]/20'
+                          }`}
+                        >
+                          {config.period === 'DAILY' ? 'D' : 'M'}
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-[14px] font-medium text-[var(--text-primary)] block truncate">{cat}</span>
+                          <span className="text-[12px] text-[var(--text-muted)] font-mono">
+                            {formatMoney(spentInCycle, data.settings.currencySymbol)} / {formatMoney(config.limit, data.settings.currencySymbol)} {config.period.toLowerCase()}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                        <button
+                          onClick={() => startEditBudget(cat, config.limit, config.period)}
+                          className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] rounded-[6px] transition-all cursor-pointer"
+                          title="Edit Budget"
+                        >
+                          <Edit2 size={14} strokeWidth={1.5} />
+                        </button>
+                        <button
+                          onClick={() => removeBudget(cat)}
+                          className="p-1.5 text-[var(--text-muted)] hover:text-red-400 hover:bg-red-500/10 rounded-[6px] transition-all cursor-pointer"
+                          title="Delete Budget"
+                        >
+                          <Trash2 size={14} strokeWidth={1.5} />
+                        </button>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[14px] font-medium text-[var(--text-primary)] block">{cat}</span>
-                      <span className="text-[12px] text-[var(--text-muted)] font-mono">
-                        {formatMoney(config.limit, data.settings.currencySymbol)} / {config.period.toLowerCase()}
-                      </span>
+
+                    {/* Live Cycle Progress Bar */}
+                    <div className="space-y-1.5">
+                      <div className="h-1.5 w-full bg-[var(--bg-subtle)] rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${
+                            isExceeded
+                              ? 'bg-[var(--status-error-fg)]'
+                              : isNearing
+                                ? 'bg-[var(--status-warning-fg)]'
+                                : 'bg-[var(--status-success-fg)]'
+                          }`}
+                          style={{ width: `${Math.min(100, pctUsed)}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] font-mono">
+                        <span className={
+                          isExceeded
+                            ? 'text-[var(--status-error-fg)]'
+                            : isNearing
+                              ? 'text-[var(--status-warning-fg)]'
+                              : 'text-[var(--text-secondary)]'
+                        }>
+                          {pctUsed}% used
+                        </span>
+                        <span className="text-[var(--text-muted)]">
+                          {isExceeded
+                            ? `Over by ${formatMoney(spentInCycle - config.limit, data.settings.currencySymbol)}`
+                            : `${formatMoney(remaining, data.settings.currencySymbol)} left`}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button
-                      onClick={() => startEditBudget(cat, config.limit, config.period)}
-                      className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] rounded-[6px] transition-all"
-                      title="Edit Budget"
-                    >
-                      <Edit2 size={14} strokeWidth={1.5} />
-                    </button>
-                    <button
-                      onClick={() => removeBudget(cat)}
-                      className="p-1.5 text-[var(--text-muted)] hover:text-red-400 hover:bg-red-500/10 rounded-[6px] transition-all"
-                      title="Delete Budget"
-                    >
-                      <Trash2 size={14} strokeWidth={1.5} />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             /* Cloudflare-Style Centered Empty State Card */
@@ -526,8 +640,8 @@ export const BudgetSettings: React.FC<BudgetSettingsProps> = ({
 
           {/* Render Card View or Table View */}
           {catViewMode === 'card' ? (
-            /* --- CARD VIEW --- */
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+            /* --- CARD VIEW (Auto-fill min 240px so names & stats never crush) --- */
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
               {sortedCategories.map((cat: CategoryItem) => {
                 const isIncome = cat.type === TransactionType.INCOME;
                 const isSelected = selectedCategoryIds.includes(cat.id);
@@ -537,76 +651,82 @@ export const BudgetSettings: React.FC<BudgetSettingsProps> = ({
                 return (
                   <div 
                     key={cat.id} 
-                    className={`bg-[var(--bg-surface)] border px-5 py-4 rounded-[8px] flex items-center justify-between group relative ${
+                    className={`bg-[var(--bg-surface)] border px-3.5 py-3 rounded-[8px] flex flex-col justify-between gap-2.5 group relative transition-colors ${
                       isSelected ? 'border-[var(--accent)] bg-[var(--bg-subtle)]' : 'border-[var(--border-default)] hover:border-[var(--border-active)]'
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {/* Project Glass Checkbox */}
-                      <GlassCheckbox 
-                        checked={isSelected}
-                        onChange={() => toggleSelectCategory(cat.id)}
-                      />
-
-                      {/* Direction Arrow */}
-                      {isIncome ? (
-                        <ArrowUpRight size={18} strokeWidth={1.5} style={{ color: cat.color }} className="shrink-0" />
-                      ) : (
-                        <ArrowDownRight size={18} strokeWidth={1.5} style={{ color: cat.color }} className="shrink-0" />
-                      )}
-
-                      <div className="min-w-0">
-                        <span className="text-[14px] font-medium text-[var(--text-primary)] block truncate">{cat.name}</span>
-                        <span className="text-[11px] text-[var(--text-muted)] block font-mono mt-0.5">
-                          {stats.count} {stats.count === 1 ? 'entry' : 'entries'} • {formatMoney(stats.total, data.settings.currencySymbol)}
+                    {/* Top Row: Checkbox + Icon + Full Name + Context Menu */}
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <GlassCheckbox 
+                          checked={isSelected}
+                          onChange={() => toggleSelectCategory(cat.id)}
+                        />
+                        {isIncome ? (
+                          <ArrowUpRight size={15} strokeWidth={1.5} style={{ color: cat.color }} className="shrink-0" />
+                        ) : (
+                          <ArrowDownRight size={15} strokeWidth={1.5} style={{ color: cat.color }} className="shrink-0" />
+                        )}
+                        <span className="text-[13.5px] font-medium text-[var(--text-primary)] truncate">
+                          {cat.name}
                         </span>
+                      </div>
+
+                      {/* Meatball Context Menu Button */}
+                      <div className="relative shrink-0">
+                        <button
+                          onClick={() => setActiveCatMenuId(isMenuOpen ? null : cat.id)}
+                          className="w-6 h-6 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] rounded-[5px] transition-colors cursor-pointer"
+                          title="Actions"
+                        >
+                          <MoreVertical size={15} strokeWidth={1.5} />
+                        </button>
+
+                        {/* Context Menu Dropdown */}
+                        {isMenuOpen && (
+                          <>
+                            <div 
+                              className="fixed inset-0 z-[50]" 
+                              onClick={() => setActiveCatMenuId(null)} 
+                            />
+                            <div className="absolute right-0 top-7 z-[60] w-36 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-[8px] shadow-xl p-1 text-[12px] animate-in fade-in zoom-in-95 duration-150">
+                              <button
+                                onClick={() => {
+                                  setRenamingCategory(cat);
+                                  setRenameInput(cat.name);
+                                  setActiveCatMenuId(null);
+                                }}
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[5px] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors text-left cursor-pointer"
+                              >
+                                <Edit3 size={13} strokeWidth={1.5} />
+                                <span>Rename</span>
+                              </button>
+                              {!cat.isSystem && (
+                                <button
+                                  onClick={() => {
+                                    setDeletingCategory(cat);
+                                    setActiveCatMenuId(null);
+                                  }}
+                                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[5px] text-red-400 hover:bg-red-500/10 transition-colors text-left cursor-pointer"
+                                >
+                                  <Trash2 size={13} strokeWidth={1.5} />
+                                  <span>Delete</span>
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
 
-                    {/* Meatball Context Menu Button */}
-                    <div className="relative shrink-0 ml-1">
-                      <button
-                        onClick={() => setActiveCatMenuId(isMenuOpen ? null : cat.id)}
-                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] rounded-[6px] transition-all"
-                        title="Actions"
-                      >
-                        <MoreVertical size={15} strokeWidth={1.5} />
-                      </button>
-
-                      {/* Context Menu Dropdown */}
-                      {isMenuOpen && (
-                        <>
-                          <div 
-                            className="fixed inset-0 z-[50]" 
-                            onClick={() => setActiveCatMenuId(null)} 
-                          />
-                          <div className="absolute right-0 top-7 z-[60] w-36 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-[8px] shadow-xl p-1 text-[12px] animate-in fade-in zoom-in-95 duration-150">
-                            <button
-                              onClick={() => {
-                                setRenamingCategory(cat);
-                                setRenameInput(cat.name);
-                                setActiveCatMenuId(null);
-                              }}
-                              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[5px] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors text-left"
-                            >
-                              <Edit3 size={13} strokeWidth={1.5} />
-                              <span>Rename</span>
-                            </button>
-                            {!cat.isSystem && (
-                              <button
-                                onClick={() => {
-                                  setDeletingCategory(cat);
-                                  setActiveCatMenuId(null);
-                                }}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[5px] text-red-400 hover:bg-red-500/10 transition-colors text-left"
-                              >
-                                <Trash2 size={13} strokeWidth={1.5} />
-                                <span>Delete</span>
-                              </button>
-                            )}
-                          </div>
-                        </>
-                      )}
+                    {/* Bottom Row: Type label + single-line mono stats */}
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--border-default)]/60 text-[11px]">
+                      <span className="text-[var(--text-muted)]">
+                        {isIncome ? 'Income' : 'Expense'}
+                      </span>
+                      <span className="font-mono text-[var(--text-secondary)] whitespace-nowrap">
+                        {stats.count} {stats.count === 1 ? 'entry' : 'entries'} · <span className="text-[var(--text-primary)]">{formatMoney(stats.total, data.settings.currencySymbol)}</span>
+                      </span>
                     </div>
                   </div>
                 );
@@ -1134,9 +1254,9 @@ export const BudgetSettings: React.FC<BudgetSettingsProps> = ({
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-[13px] font-medium text-[var(--text-primary)]">Budget Cycle</label>
-                <div className="tabs flex">
+              <div className="flex flex-col gap-1.5">
+                <label className="block text-[13px] font-medium text-[var(--text-primary)]">Budget Cycle</label>
+                <div className="tabs !flex w-full">
                   <button 
                     type="button"
                     onClick={() => setBudgetPeriod('DAILY')}
@@ -1164,6 +1284,42 @@ export const BudgetSettings: React.FC<BudgetSettingsProps> = ({
                   className="w-full h-[36px] bg-[var(--field-bg)] rounded-[6px] px-3 text-[13px] text-[var(--text-primary)] border border-[var(--field-border)] outline-none transition-all font-mono"
                 />
               </div>
+
+              {budgetPeriod === 'MONTHLY' && (
+                <div className="space-y-3">
+                  <div className="flex flex-col gap-1.5">
+                    <label className="block text-[13px] font-medium text-[var(--text-primary)]">Month-end rule</label>
+                    <div className="tabs !flex w-full">
+                      {(['reset', 'rollover', 'sweep'] as MonthEndPolicy[]).map(pol => (
+                        <button
+                          key={pol}
+                          type="button"
+                          onClick={() => setBudgetMonthEndPolicy(pol)}
+                          className={`tab flex-1 justify-center capitalize ${budgetMonthEndPolicy === pol ? 'is-active' : ''}`}
+                        >
+                          {pol}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {budgetMonthEndPolicy === 'sweep' && (data.goalBuckets || []).filter(b => !b.isCompleted).length > 0 && (
+                    <div className="space-y-1.5">
+                      <label className="block text-[13px] font-medium text-[var(--text-primary)]">Sweep unspent into goal bucket</label>
+                      <GlassSelect
+                        value={budgetSweepBucketId}
+                        onChange={setBudgetSweepBucketId}
+                        searchable={false}
+                        options={[
+                          { value: '', label: 'Top priority active goal bucket' },
+                          ...(data.goalBuckets || [])
+                            .filter(b => !b.isCompleted)
+                            .map(b => ({ value: b.id, label: b.name }))
+                        ]}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2.5 pt-2">
@@ -1224,9 +1380,9 @@ export const BudgetSettings: React.FC<BudgetSettingsProps> = ({
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-[13px] font-medium text-[var(--text-primary)]">Transaction Type</label>
-                <div className="tabs flex">
+              <div className="flex flex-col gap-1.5">
+                <label className="block text-[13px] font-medium text-[var(--text-primary)]">Transaction Type</label>
+                <div className="tabs !flex w-full">
                   <button
                     type="button"
                     onClick={() => setNewCatType(TransactionType.EXPENSE)}
@@ -1243,6 +1399,24 @@ export const BudgetSettings: React.FC<BudgetSettingsProps> = ({
                   </button>
                 </div>
               </div>
+
+              {newCatType === TransactionType.EXPENSE && (
+                <div className="flex items-center justify-between pt-1">
+                  <div>
+                    <span className="text-[13px] font-medium text-[var(--text-primary)] block">Essential expense</span>
+                    <span className="text-[11px] text-[var(--text-muted)]">Included in Survival Runway baseline</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={newCatEssential}
+                    onClick={() => setNewCatEssential(v => !v)}
+                    className={`toggle-switch ${newCatEssential ? 'is-active' : ''}`}
+                  >
+                    <div className="toggle-switch-thumb" />
+                  </button>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label className="text-[13px] font-medium text-[var(--text-primary)]">Theme Color</label>

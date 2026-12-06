@@ -507,7 +507,8 @@ class SyncEngine {
         balanceHistory,
         templates,
         streaks: localData.streaks || {},
-        recurringRules
+        recurringRules,
+        events: localData.events || []
       };
 
       return appData;

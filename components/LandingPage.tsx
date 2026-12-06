@@ -113,12 +113,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onContinueAsGuest, onO
   return (
     <div
       onScroll={handleScroll}
-      className="w-full h-[100dvh] max-h-[100dvh] overflow-y-auto overflow-x-hidden bg-[var(--bg-page)] text-[var(--text-primary)] font-sans relative flex flex-col no-scrollbar"
+      className="w-full h-[100svh] max-h-[100svh] overflow-y-auto overscroll-contain overflow-x-hidden bg-[var(--bg-page)] text-[var(--text-primary)] font-sans relative flex flex-col pb-[env(safe-area-inset-bottom,0px)] no-scrollbar"
     >
       
       {/* ── Header ── */}
       <header
-        className={`sticky top-0 z-50 w-full h-[52px] shrink-0 bg-[var(--bg-page)] border-b border-[var(--border-default)] px-4 sm:px-8 flex items-center justify-between select-none transition-transform duration-200 ease-out ${
+        className={`sticky top-0 z-50 w-full min-h-[52px] pt-[env(safe-area-inset-top,0px)] shrink-0 mobile-chrome-header px-4 sm:px-8 flex items-center justify-between select-none transition-transform duration-200 ease-out ${
           headerVisible ? 'translate-y-0' : '-translate-y-full'
         }`}
       >

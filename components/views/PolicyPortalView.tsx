@@ -205,12 +205,12 @@ export const PolicyPortalView: React.FC<PolicyPortalViewProps> = ({ mode, onNavi
   }, [currentSpecs, selectedCategory, searchQuery]);
 
   return (
-    <div className="min-h-screen w-full bg-[var(--bg-page)] text-[var(--text-primary)] font-sans flex flex-col selection:bg-[var(--accent-solid)] selection:text-[var(--accent-text)]">
+    <div className="min-h-[100dvh] w-full bg-[var(--bg-page)] text-[var(--text-primary)] font-sans flex flex-col selection:bg-[var(--accent-solid)] selection:text-[var(--accent-text)] pb-[env(safe-area-inset-bottom,0px)]">
       
       {/* ========================================================================= */}
       {/* 1. TOP HEADER (EXACT DASHBOARD HEADER HEIGHT & STYLE WITHOUT SIDEBAR)    */}
       {/* ========================================================================= */}
-      <header className="sticky top-0 z-40 w-full h-[52px] bg-[var(--bg-surface)] border-b border-[var(--border-default)] px-4 sm:px-8 flex items-center justify-between shrink-0">
+      <header className="sticky top-0 z-40 w-full min-h-[52px] pt-[env(safe-area-inset-top,0px)] bg-[var(--bg-surface)] border-b border-[var(--border-default)] px-4 sm:px-8 flex items-center justify-between shrink-0">
         
         {/* Left: TrackXpense Branding + Page Title */}
         <div className="flex items-center gap-3">

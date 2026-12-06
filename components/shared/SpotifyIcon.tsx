@@ -10,13 +10,13 @@ export interface SpotifyIconProps extends React.SVGProps<SVGSVGElement> {
 
 export const SpotifyIcon: React.FC<SpotifyIconProps> = ({
   size = 18,
-  strokeWidth = 1.5,
+  strokeWidth = 1.35,
   className = '',
   color = 'currentColor',
   weight,
   ...props
 }) => {
-  const numericStroke = typeof strokeWidth === 'string' ? parseFloat(strokeWidth) || 1.5 : strokeWidth;
+  const numericStroke = typeof strokeWidth === 'string' ? parseFloat(strokeWidth) || 1.35 : strokeWidth;
 
   return (
     <svg

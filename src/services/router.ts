@@ -14,6 +14,10 @@ const pathToRouteMap: Record<string, { view: ViewState; subTab?: string }> = {
   '/dashboard': { view: 'dashboard' },
   '/transactions': { view: 'history' },
   '/history': { view: 'history' },
+  '/events': { view: 'events' },
+  '/income': { view: 'income' },
+  '/streams': { view: 'income' },
+  '/goals': { view: 'goals' },
   '/analytics': { view: 'analytics' },
   '/debts': { view: 'debts' },
   '/budgets': { view: 'control' },
@@ -45,6 +49,12 @@ export function getRoutePath(view: ViewState, subTab?: string): string {
       return '/';
     case 'history':
       return '/transactions';
+    case 'events':
+      return '/events';
+    case 'income':
+      return '/income';
+    case 'goals':
+      return '/goals';
     case 'analytics':
       return '/analytics';
     case 'debts':

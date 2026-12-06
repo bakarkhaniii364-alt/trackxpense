@@ -27,6 +27,59 @@ export const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ data, 
     const [subName, setSubName] = useState('');
     const [subAmount, setSubAmount] = useState('');
     const [subFreq, setSubFreq] = useState<'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'>('MONTHLY');
+    const [subAutoLog, setSubAutoLog] = useState(false);
+
+    const advanceDueDate = (dateStr: string, freq: RecurringRule['frequency']): string => {
+        const d = new Date(dateStr + 'T00:00:00');
+        if (isNaN(d.getTime())) return new Date().toISOString().split('T')[0];
+        if (freq === 'DAILY') d.setDate(d.getDate() + 1);
+        else if (freq === 'WEEKLY') d.setDate(d.getDate() + 7);
+        else if (freq === 'MONTHLY') d.setMonth(d.getMonth() + 1);
+        else if (freq === 'YEARLY') d.setFullYear(d.getFullYear() + 1);
+        return d.toISOString().split('T')[0];
+    };
+
+    const todayIso = new Date().toISOString().split('T')[0];
+    const dueRules = useMemo(
+        () =>
+            (data.recurringRules || []).filter(
+                r => r.isActive && r.autoLog !== true && r.nextDueDate && r.nextDueDate <= todayIso
+            ),
+        [data.recurringRules, todayIso]
+    );
+
+    const handleConfirmDueRule = (rule: RecurringRule) => {
+        const nowIso = new Date().toISOString();
+        const newTx: Transaction = {
+            id: `recurring_${rule.id}_${Date.now()}`,
+            amount: rule.amount,
+            type: rule.type,
+            category: rule.category,
+            date: nowIso,
+            note: `[Recurring] ${rule.note || rule.name}`,
+            walletId: rule.walletId || data.currentWalletId,
+            isSubscription: true,
+            updated_at: nowIso
+        };
+        const nextDue = advanceDueDate(rule.nextDueDate, rule.frequency);
+        updateData({
+            transactions: [newTx, ...data.transactions],
+            recurringRules: data.recurringRules.map(r =>
+                r.id === rule.id ? { ...r, nextDueDate: nextDue, updated_at: nowIso } : r
+            )
+        });
+        Haptics.success();
+    };
+
+    const handleSkipDueRule = (rule: RecurringRule) => {
+        const nextDue = advanceDueDate(rule.nextDueDate, rule.frequency);
+        updateData({
+            recurringRules: data.recurringRules.map(r =>
+                r.id === rule.id ? { ...r, nextDueDate: nextDue, updated_at: new Date().toISOString() } : r
+            )
+        });
+        Haptics.light();
+    };
     
     // Logic to detect potential subscriptions from transactions
     const detectedSubscriptions = useMemo(() => {
@@ -70,17 +123,18 @@ export const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ data, 
         Haptics.success();
     };
 
-    const registerRecurringRule = (name: string, amount: number, freq: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY' = 'MONTHLY') => {
+    const registerRecurringRule = (name: string, amount: number, freq: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY' = 'MONTHLY', autoLog: boolean = false) => {
         const newRule: RecurringRule = {
             id: crypto.randomUUID(),
             name,
             amount,
             type: TransactionType.EXPENSE,
-            category: data.transactions.find(t => t.note?.toLowerCase() === name.toLowerCase())?.category || 'Fixed',
+            category: data.transactions.find(t => t.note?.toLowerCase() === name.toLowerCase())?.category || 'Bills & Utilities',
             frequency: freq,
             nextDueDate: new Date().toISOString().split('T')[0],
             walletId: data.currentWalletId,
             isActive: true,
+            autoLog,
             note: name
         };
         updateData({ recurringRules: [...(data.recurringRules || []), newRule] });
@@ -90,9 +144,10 @@ export const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ data, 
     const handleManualAdd = (e: React.FormEvent) => {
         e.preventDefault();
         if (subName && subAmount) {
-            registerRecurringRule(subName, parseFloat(subAmount), subFreq);
+            registerRecurringRule(subName, parseFloat(subAmount), subFreq, subAutoLog);
             setSubName('');
             setSubAmount('');
+            setSubAutoLog(false);
             setIsAddModalOpen(false);
         }
     };
@@ -135,6 +190,52 @@ export const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ data, 
                     <span>Add subscription</span>
                 </button>
             </div>
+
+            {/* Due for One-Tap Confirmation (Confirmation-First Recurring Bills) */}
+            {dueRules.length > 0 && (
+                <div className="bg-[var(--bg-surface)] border border-[var(--status-warning-fg)]/40 rounded-[10px] p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                            <span className="w-2 h-2 rounded-full bg-[var(--status-warning-fg)]" />
+                            <h3 className="text-[14px] font-medium text-[var(--text-primary)]">
+                                Due for confirmation ({dueRules.length})
+                            </h3>
+                        </div>
+                        <span className="text-[11.5px] text-[var(--text-muted)]">One-tap confirm to keep ledger accurate</span>
+                    </div>
+                    <div className="space-y-2">
+                        {dueRules.map(rule => (
+                            <div
+                                key={rule.id}
+                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-[8px] bg-[var(--bg-page)] border border-[var(--border-default)]"
+                            >
+                                <div className="min-w-0">
+                                    <div className="text-[13.5px] font-medium text-[var(--text-primary)] truncate">{rule.name}</div>
+                                    <div className="text-[12px] text-[var(--text-muted)] font-mono">
+                                        {formatMoney(rule.amount, data.settings.currencySymbol)} · Due {rule.nextDueDate} ({rule.frequency.toLowerCase()})
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSkipDueRule(rule)}
+                                        className="btn btn--outline h-[28px] px-2.5 text-[11.5px]"
+                                    >
+                                        Skip
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleConfirmDueRule(rule)}
+                                        className="btn btn--primary h-[28px] px-3 text-[11.5px]"
+                                    >
+                                        Confirm &amp; Log
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
 
             {/* Monthly Burn Rate Summary Card */}
             {hasAnySubscriptions && (
@@ -294,6 +395,22 @@ export const SubscriptionManager: React.FC<SubscriptionManagerProps> = ({ data, 
                             }))}
                             size="md"
                         />
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1">
+                        <div>
+                            <span className="text-[13.5px] font-medium text-[var(--text-primary)] block">Auto-post silently</span>
+                            <span className="text-[11.5px] text-[var(--text-muted)]">Off = prompts one-tap confirmation when due</span>
+                        </div>
+                        <button
+                            type="button"
+                            role="switch"
+                            aria-checked={subAutoLog}
+                            onClick={() => setSubAutoLog(v => !v)}
+                            className={`toggle-switch ${subAutoLog ? 'is-active' : ''}`}
+                        >
+                            <div className="toggle-switch-thumb" />
+                        </button>
                     </div>
 
                     <div className="flex justify-end gap-2.5 pt-3">

@@ -50,6 +50,48 @@ export const GroqClient = {
 
     const personalGroqKey = customApiKey?.trim() || localStorage.getItem('trackxpense_groq_api_key')?.trim() || '';
     const personalGeminiKey = localStorage.getItem('trackxpense_gemini_api_key')?.trim() || '';
+    const customAiBaseUrl = localStorage.getItem('trackxpense_custom_ai_base_url')?.trim() || '';
+    const customAiModel = localStorage.getItem('trackxpense_custom_ai_model')?.trim() || '';
+    const customAiApiKey = localStorage.getItem('trackxpense_custom_ai_api_key')?.trim() || '';
+
+    // 0. Sovereign Local / Custom OpenAI-Compatible Endpoint (e.g. Ollama, LM Studio)
+    if (customAiBaseUrl) {
+      try {
+        const normalizedBase = customAiBaseUrl.replace(/\/+$/, '');
+        const endpoint = normalizedBase.endsWith('/chat/completions')
+          ? normalizedBase
+          : `${normalizedBase}/chat/completions`;
+        const payload: Record<string, any> = {
+          model: customAiModel || effectiveModel,
+          messages,
+          temperature
+        };
+        if (response_format) payload.response_format = response_format;
+        if (isVisionRequest) payload.max_tokens = 800;
+
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (customAiApiKey) {
+          headers['Authorization'] = `Bearer ${customAiApiKey}`;
+        }
+
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload)
+        });
+
+        if (res.ok) {
+          const json = await res.json();
+          const raw = json?.choices?.[0]?.message?.content;
+          if (raw) {
+            const cleaned = GroqClient.cleanThinkTags(raw);
+            if (cleaned) return cleaned;
+          }
+        }
+      } catch (err) {
+        console.warn('Custom local AI endpoint failed, falling back:', err);
+      }
+    }
 
     // 1. Personal BYOK Groq key path (visitor's own key in their own browser)
     if (personalGroqKey && (personalGroqKey.startsWith('gsk_') || !personalGeminiKey)) {

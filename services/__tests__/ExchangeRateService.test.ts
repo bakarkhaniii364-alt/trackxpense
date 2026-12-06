@@ -53,7 +53,8 @@ describe('ExchangeRateService', () => {
       balanceHistory: [],
       templates: [],
       streaks: {},
-      recurringRules: []
+      recurringRules: [],
+      events: []
     };
 
     const cachedRates = { USD: 1, BDT: 120 };

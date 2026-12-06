@@ -86,4 +86,56 @@ describe('PredictiveEngine', () => {
       expect(cycle?.confidence).toBe('HIGH');
     });
   });
+
+  describe('Phase 1 Events & Baseline Isolation', () => {
+    it('excludes isolated event expenses from runway calculation', () => {
+      const data = createBaseData();
+      data.events = [
+        {
+          id: 'ev_tour',
+          name: 'Cox Bazar Tour',
+          startDate: '2026-12-01',
+          budget: 10000,
+          excludeFromBaseline: true,
+          isActive: true
+        }
+      ];
+      data.transactions = [
+        { id: 't1', walletId: 'w1', amount: 100, type: TransactionType.EXPENSE, category: 'Lunch', date: '2026-12-01T12:00:00Z' },
+        { id: 't2', walletId: 'w1', amount: 5000, type: TransactionType.EXPENSE, category: 'Dinner', date: '2026-12-01T20:00:00Z', eventId: 'ev_tour' }
+      ];
+
+      // Without isolation, daily burn would be 5100 -> runway 0. With isolation, daily burn is 100 -> runway 10.
+      expect(PredictiveEngine.getRunwayDays(data, 1000)).toBe(10);
+      expect(PredictiveEngine.getDailyBaselineSpent(data, '2026-12-01')).toBe(100);
+    });
+
+    it('computes accurate EventSummary totals, daily average, and category breakdown', () => {
+      const data = createBaseData();
+      data.events = [
+        {
+          id: 'ev_tour',
+          name: 'Cox Bazar Tour',
+          startDate: '2026-12-01',
+          budget: 4000,
+          excludeFromBaseline: true,
+          isActive: false
+        }
+      ];
+      data.transactions = [
+        { id: 't1', walletId: 'w1', amount: 1500, type: TransactionType.EXPENSE, category: 'Transport', date: '2026-12-01T08:00:00Z', eventId: 'ev_tour' },
+        { id: 't2', walletId: 'w1', amount: 500, type: TransactionType.EXPENSE, category: 'Snacks', date: '2026-12-02T14:00:00Z', eventId: 'ev_tour' }
+      ];
+
+      const summary = PredictiveEngine.getEventSummary(data, 'ev_tour');
+      expect(summary.totalSpent).toBe(2000);
+      expect(summary.transactionCount).toBe(2);
+      expect(summary.activeDays).toBe(2);
+      expect(summary.dailyAverage).toBe(1000);
+      expect(summary.budgetProgress).toBe(50);
+      expect(summary.isOverBudget).toBe(false);
+      expect(summary.categoryBreakdown[0]).toEqual({ category: 'Transport', amount: 1500, percent: 75 });
+      expect(summary.categoryBreakdown[1]).toEqual({ category: 'Snacks', amount: 500, percent: 25 });
+    });
+  });
 });

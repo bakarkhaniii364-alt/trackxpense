@@ -8,7 +8,14 @@ import { Haptics } from '../services/haptics';
 
 interface OnboardingProps {
   isOpen: boolean;
-  onComplete: (name: string, balance: number, dailyGoal: number, currencySymbol?: string, enableAi?: boolean) => void;
+  onComplete: (
+    name: string,
+    balance: number,
+    dailyGoal: number,
+    currencySymbol?: string,
+    enableAi?: boolean,
+    essentialDailyEstimate?: number
+  ) => void;
 }
 
 const COMMON_CURRENCIES = [
@@ -28,6 +35,7 @@ export const OnboardingModal: React.FC<OnboardingProps> = ({ isOpen, onComplete 
   const [currency, setCurrency] = useState('৳');
   const [balance, setBalance] = useState('');
   const [dailyGoal, setDailyGoal] = useState('');
+  const [essentialDaily, setEssentialDaily] = useState('');
   const [enableAi, setEnableAi] = useState(true);
 
   if (!isOpen) return null;
@@ -42,7 +50,8 @@ export const OnboardingModal: React.FC<OnboardingProps> = ({ isOpen, onComplete 
         parseFloat(balance) || 0, 
         parseFloat(dailyGoal) || 0,
         currency,
-        enableAi
+        enableAi,
+        parseFloat(essentialDaily) || 0
       );
     }
   };
@@ -177,22 +186,40 @@ export const OnboardingModal: React.FC<OnboardingProps> = ({ isOpen, onComplete 
                       </div>
                     </div>
 
-                    <div>
-                      <label className="text-[14px] text-[var(--text-secondary)] font-medium block mb-1.5">
-                        Daily spending limit ({currency})
-                        <span className="text-[var(--text-muted)] font-normal ml-1">— optional</span>
-                      </label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-[14px] text-[var(--text-muted)] pointer-events-none">{currency}</span>
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          step="any"
-                          value={dailyGoal}
-                          onChange={e => setDailyGoal(e.target.value)}
-                          placeholder="e.g. 50"
-                          className="field-input w-full h-[40px] pl-8 pr-3 rounded-[6px] bg-[var(--bg-page)] border border-[var(--border-default)] text-[14px] font-mono tabular-nums text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                        />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[13px] text-[var(--text-secondary)] font-medium block mb-1.5">
+                          Daily lifestyle limit ({currency})
+                        </label>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-[14px] text-[var(--text-muted)] pointer-events-none">{currency}</span>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            value={dailyGoal}
+                            onChange={e => setDailyGoal(e.target.value)}
+                            placeholder="e.g. 500"
+                            className="field-input w-full h-[40px] pl-8 pr-3 rounded-[6px] bg-[var(--bg-page)] border border-[var(--border-default)] text-[14px] font-mono tabular-nums text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-[13px] text-[var(--text-secondary)] font-medium block mb-1.5">
+                          Essential daily burn ({currency})
+                        </label>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-[14px] text-[var(--text-muted)] pointer-events-none">{currency}</span>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            value={essentialDaily}
+                            onChange={e => setEssentialDaily(e.target.value)}
+                            placeholder="e.g. 250"
+                            className="field-input w-full h-[40px] pl-8 pr-3 rounded-[6px] bg-[var(--bg-page)] border border-[var(--border-default)] text-[14px] font-mono tabular-nums text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          />
+                        </div>
                       </div>
                     </div>
 

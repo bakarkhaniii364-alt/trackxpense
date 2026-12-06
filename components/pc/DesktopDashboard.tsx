@@ -35,11 +35,13 @@ import { saveAs } from 'file-saver';
 import { AuditLogger } from '../../services/auditLog';
 import { getDashboardGreeting } from '../../utils/greetings';
 import { resolveTransactionTimestamp } from '../../utils/formatters';
+import { parseQuickLogInput, ParsedQuickTransaction } from '../../utils/quickLogParser';
 import { SpotifyIcon } from '../shared/SpotifyIcon';
 import { parseTransactionWithAI, AIParsedTransaction } from '../../services/aiService';
 import { Transaction, TransactionType, AppData, Wallet, Category } from '../../types';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { PredictiveEngine } from '../../services/PredictiveEngine';
+import { LedgerEngine } from '../../services/LedgerEngine';
 import { BalanceHero } from '../dashboard/BalanceHero';
 import { DailyBudget } from '../dashboard/DailyBudget';
 import { FinancialHealthScore } from '../dashboard/WorkstationWidgets';
@@ -47,6 +49,7 @@ import { StreakDisplay } from '../dashboard/StreakDisplay';
 import { LocalAdvisor } from '../dashboard/LocalAdvisor';
 import { BudgetAlerts } from '../dashboard/BudgetAlerts';
 import { SimulationModule } from '../dashboard/SimulationModule';
+import { GuardrailsStrip } from '../dashboard/GuardrailsStrip';
 import { CloudflareDateRangePicker, DateRange } from '../shared/CloudflareDateRangePicker';
 import { AiStarIcon } from '../shared/AiStarIcon';
 import { CoinFlipLoader } from '../shared/CoinFlipLoader';
@@ -54,6 +57,7 @@ import { NoDataWave } from '../shared/NoDataWave';
 import { sendRabbAiTextMessage, sendRabbAiImageMessage, RabbAiMessage } from '../../services/rabbAiService';
 import { Haptics } from '../../services/haptics';
 import { LayerCard } from '../shared/LayerCard';
+import { ActiveEventBanner } from '../events/ActiveEventBanner';
 
 interface DesktopDashboardProps {
   data: AppData;
@@ -65,6 +69,7 @@ interface DesktopDashboardProps {
   onDeleteTemplate: (id: string) => void;
   onAddTransaction?: (t: any) => void;
   onOpenRabbAi?: (query: { text: string; image?: string }) => void;
+  onOpenEvents?: (eventId?: string) => void;
 }
 
 type Timeframe = '7d' | '30d' | 'month';
@@ -78,7 +83,8 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
   onEditTransaction, 
   onDeleteTemplate,
   onAddTransaction,
-  onOpenRabbAi
+  onOpenRabbAi,
+  onOpenEvents
 }) => {
   const [dateRange, setDateRange] = useState<DateRange>(() => {
     const end = new Date();
@@ -101,9 +107,17 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
   const [isListening, setIsListening] = useState(false);
   const [aiFeedback, setAiFeedback] = useState<{
     text: string;
+    promptText?: string;
     extractedTx?: any;
+    loggedItems?: Array<{
+      amount: number;
+      category: string;
+      description: string;
+      type: TransactionType;
+    }>;
     isLogged?: boolean;
     loggedId?: string;
+    loggedIds?: string[];
   } | null>(null);
 
   const [activeMenu, setActiveMenu] = useState<'status' | 'actions' | 'recents' | null>(null);
@@ -189,9 +203,10 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
     })
   , [data.transactions, data.currentWalletId, data.settings.privacyMode]);
 
-  const totalIncome = walletTransactions.filter(t => t.type === TransactionType.INCOME).reduce((s, t) => s + t.amount, 0);
-  const totalExpense = walletTransactions.filter(t => t.type === TransactionType.EXPENSE).reduce((s, t) => s + t.amount, 0);
-  const balance = totalIncome - totalExpense;
+  const walletTotals = LedgerEngine.getWalletTotals(walletTransactions, data.currentWalletId);
+  const totalIncome = walletTotals.income;
+  const totalExpense = walletTotals.expense;
+  const balance = walletTotals.balance;
 
   const adjustedBalance = PredictiveEngine.getAdjustedBalance(data, balance);
   const runwayDays = PredictiveEngine.getRunwayDays(data, balance);
@@ -200,11 +215,9 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
   const goalWallets = data.wallets.filter((w: Wallet) => w.type === 'GOAL');
   const goalProgress = currentWallet?.type === 'GOAL' ? Math.min((balance / (currentWallet.targetAmount || 1)) * 100, 100) : 0;
 
-  // Daily budget calculations (scoped to active wallet)
+  // Daily budget calculations (scoped to active wallet, excluding isolated events)
   const today = new Date().toISOString().split('T')[0];
-  const dailySpent = walletTransactions
-    .filter(t => t.type === TransactionType.EXPENSE && t.date.startsWith(today))
-    .reduce((sum, t) => sum + t.amount, 0);
+  const dailySpent = PredictiveEngine.getDailyBaselineSpent(data, today);
   const dailyLimit = data.profile.dailyGoal || 0;
   const dailyProgress = dailyLimit > 0 ? Math.min((dailySpent / dailyLimit) * 100, 100) : 0;
   const isOverBudget = dailyLimit > 0 && dailySpent > dailyLimit;
@@ -262,6 +275,136 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
       isDeltaLower: delta <= 0
     };
   }, [walletTransactions, dateRange]);
+
+  // 1-Tap Micro-Habit Quick-Log items (templates + top recurring expense habits)
+  const oneTapHabits = useMemo(() => {
+    type HabitChip = {
+      id: string;
+      label: string;
+      category: string;
+      amount: number | null;
+      note: string;
+      type: TransactionType;
+      source: 'template' | 'habit' | 'starter';
+    };
+
+    const chips: HabitChip[] = [];
+    const seenKeys = new Set<string>();
+
+    // 1. User-saved preset templates first
+    for (const tpl of (data.templates || []).slice(0, 5)) {
+      const key = `${tpl.name.toLowerCase()}::${tpl.category.toLowerCase()}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      chips.push({
+        id: `tpl_${tpl.id}`,
+        label: tpl.name,
+        category: tpl.category,
+        amount: tpl.amount,
+        note: tpl.note || tpl.name,
+        type: tpl.type,
+        source: 'template'
+      });
+    }
+
+    // 2. Frequent expense habits from recent wallet history
+    if (chips.length < 5) {
+      const habitBuckets: Record<string, { label: string; category: string; total: number; count: number; lastIdx: number }> = {};
+      walletTransactions
+        .filter(t => t.type === TransactionType.EXPENSE && t.category !== Category.TRANSFER && t.amount > 0)
+        .slice(0, 100)
+        .forEach((t, idx) => {
+          const cleanNote = (t.note || '').trim();
+          const label = cleanNote && cleanNote.length <= 24 ? cleanNote : t.category;
+          const key = `${label.toLowerCase()}::${t.category.toLowerCase()}`;
+          if (!habitBuckets[key]) {
+            habitBuckets[key] = { label, category: t.category, total: 0, count: 0, lastIdx: idx };
+          }
+          habitBuckets[key].total += t.amount;
+          habitBuckets[key].count += 1;
+        });
+
+      const ranked = Object.entries(habitBuckets)
+        .sort((a, b) => (b[1].count - a[1].count) || (a[1].lastIdx - b[1].lastIdx));
+
+      for (const [key, b] of ranked) {
+        if (chips.length >= 5) break;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        const avgAmt = Math.round((b.total / b.count) * 100) / 100;
+        chips.push({
+          id: `hab_${key}`,
+          label: b.label,
+          category: b.category,
+          amount: avgAmt,
+          note: b.label,
+          type: TransactionType.EXPENSE,
+          source: 'habit'
+        });
+      }
+    }
+
+    // 3. Fallback starter chips when brand new (opens modal prefilled)
+    if (chips.length === 0) {
+      const starters: Array<{ label: string; category: string }> = [
+        { label: 'Coffee / Snacks', category: Category.SNACKS },
+        { label: 'Lunch', category: Category.LUNCH },
+        { label: 'Ride / Transit', category: Category.TRANSPORT },
+        { label: 'Dinner', category: Category.DINNER }
+      ];
+      for (const st of starters) {
+        chips.push({
+          id: `starter_${st.category}`,
+          label: st.label,
+          category: st.category,
+          amount: null,
+          note: st.label,
+          type: TransactionType.EXPENSE,
+          source: 'starter'
+        });
+      }
+    }
+
+    return chips.slice(0, 5);
+  }, [data.templates, walletTransactions]);
+
+  const handleOneTapHabit = (habit: { label: string; category: string; amount: number | null; note: string; type: TransactionType }) => {
+    Haptics.light();
+    if (habit.amount === null || habit.amount <= 0) {
+      onAddTransactionRequest(habit.type, { category: habit.category });
+      return;
+    }
+
+    const walletId = data.currentWalletId || data.wallets?.[0]?.id || 'default';
+    const txId = crypto.randomUUID();
+    const activeEv = (data.events || []).find(e => e.isActive);
+    const newTx: Transaction = {
+      id: txId,
+      amount: habit.amount,
+      type: habit.type,
+      category: habit.category,
+      date: resolveTransactionTimestamp(),
+      note: habit.note,
+      walletId,
+      ...(habit.type === TransactionType.EXPENSE && activeEv ? { eventId: activeEv.id } : {})
+    };
+
+    if (onAddTransaction) {
+      onAddTransaction(newTx);
+    } else {
+      updateData({ transactions: [newTx, ...data.transactions] });
+    }
+
+    const eventSuffix = habit.type === TransactionType.EXPENSE && activeEv ? ` in ${activeEv.name}` : '';
+    setAiFeedback({
+      text: `1-tap logged ${habit.label} (${formatMoney(habit.amount, currency)}) under ${habit.category}${eventSuffix}.`,
+      extractedTx: { amount: habit.amount, category: habit.category, description: habit.note, type: habit.type },
+      loggedItems: [{ amount: habit.amount, category: habit.category, description: habit.note, type: habit.type }],
+      isLogged: true,
+      loggedId: txId,
+      loggedIds: [txId]
+    });
+  };
 
   // Quick Action suggestions
   const quickActions = useMemo(() => {
@@ -437,6 +580,11 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
     }
   };
 
+  const quickLogPreview = useMemo(
+    () => (selectedReceipt ? null : parseQuickLogInput(commandText, data)),
+    [commandText, selectedReceipt, data]
+  );
+
   // Execute Command or Query
   const handleSendCommand = async () => {
     if (isListening) {
@@ -453,21 +601,69 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
     setSelectedReceipt(null);
     setIsSearchFocused(false);
 
-    // If AI is disabled (default): do not route to RabbAi or run AI parsing
+    // Helper: log parsed local items (used when AI is off or as offline fallback)
+    const logLocalQuickItems = (parsed: ReturnType<typeof parseQuickLogInput>) => {
+      if (!parsed || parsed.items.length === 0) return false;
+      const walletId = data.currentWalletId || data.wallets?.[0]?.id || 'default';
+      const loggedIds: string[] = [];
+      const newTransactions: Transaction[] = [];
+
+      for (const item of parsed.items) {
+        const txId = crypto.randomUUID();
+        loggedIds.push(txId);
+        const newTx: Transaction = {
+          id: txId,
+          amount: item.amount,
+          type: item.type,
+          category: item.category,
+          date: resolveTransactionTimestamp(),
+          note: item.description,
+          walletId: item.walletId || walletId,
+          ...(item.eventId ? { eventId: item.eventId } : {}),
+          ...(item.tags && item.tags.length > 0 ? { tags: item.tags } : {})
+        };
+        newTransactions.push(newTx);
+        if (onAddTransaction) {
+          onAddTransaction(newTx);
+        }
+      }
+
+      if (!onAddTransaction && newTransactions.length > 0) {
+        updateData({ transactions: [...newTransactions.reverse(), ...data.transactions] });
+      }
+
+      const eventSuffix = parsed.matchedEventName ? ` in ${parsed.matchedEventName}` : '';
+      const summaryText =
+        parsed.items.length === 1
+          ? `Logged ${parsed.items[0].description} (${formatMoney(parsed.items[0].amount, currency)}) under ${parsed.items[0].category}${eventSuffix}.`
+          : `Logged ${parsed.items.length} items totaling ${formatMoney(parsed.totalAmount, currency)}${eventSuffix}.`;
+
+      setAiFeedback({
+        text: summaryText,
+        promptText: text,
+        extractedTx: parsed.items[0],
+        loggedItems: parsed.items,
+        isLogged: true,
+        loggedId: loggedIds[0],
+        loggedIds
+      });
+      return true;
+    };
+
+    // If AI is disabled: use deterministic local parser first, else open manual modal
     if (!data.settings?.enableAiParsing) {
+      if (!receipt && text && logLocalQuickItems(parseQuickLogInput(text, data))) {
+        return;
+      }
       if (text) {
         onAddTransactionRequest(TransactionType.EXPENSE, { note: text });
       }
       return;
     }
 
-    // Route to full RabbAi conversation window
-    if (onOpenRabbAi) {
-      onOpenRabbAi({ text, image: receipt || undefined });
-      return;
-    }
-
+    // AI enabled: smartly log & respond inline with RabbAi (never hijacks user to chatbot page)
     setIsAiLoading(true);
+    setAiFeedback(null);
 
     try {
       let aiMsg: RabbAiMessage;
@@ -477,35 +673,70 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
         aiMsg = await sendRabbAiTextMessage(text, [], data);
       }
 
-      let newTxId: string | undefined;
-      if (aiMsg.extractedTransaction && aiMsg.extractedTransaction.isLogged) {
-        const ext = aiMsg.extractedTransaction;
-        newTxId = crypto.randomUUID();
+      const rawExtracted =
+        aiMsg.extractedTransactions && aiMsg.extractedTransactions.length > 0
+          ? aiMsg.extractedTransactions
+          : aiMsg.extractedTransaction
+            ? [aiMsg.extractedTransaction]
+            : [];
+
+      const toLog = rawExtracted.filter(item => item && item.amount > 0 && item.isLogged !== false);
+
+      // Extract any explicit #tags from user input & active Live event for expenses
+      const extractedTags = Array.from(text.matchAll(/#([a-zA-Z0-9_-]+)/g))
+        .map(m => m[1].trim().toLowerCase())
+        .filter((v, i, arr) => v && arr.indexOf(v) === i);
+      const activeEvent = (data.events || []).find(ev => ev.isActive);
+      const walletId = data.currentWalletId || data.wallets?.[0]?.id || 'default';
+
+      const loggedIds: string[] = [];
+      const newTransactions: Transaction[] = [];
+
+      for (const ext of toLog) {
+        const txId = crypto.randomUUID();
+        loggedIds.push(txId);
         const newTx: Transaction = {
-          id: newTxId,
+          id: txId,
           amount: ext.amount,
           type: ext.type,
           category: ext.category,
-          date: resolveTransactionTimestamp(ext.date),
+          date: resolveTransactionTimestamp(ext.date || undefined),
           note: ext.description,
-          walletId: data.currentWalletId || data.wallets?.[0]?.id || 'default'
+          walletId,
+          ...(ext.type === TransactionType.EXPENSE && (ext.eventId || activeEvent?.id)
+            ? { eventId: ext.eventId || activeEvent?.id }
+            : {}),
+          ...((ext.tags && ext.tags.length > 0) || extractedTags.length > 0
+            ? { tags: Array.from(new Set([...(ext.tags || []), ...extractedTags])) }
+            : {})
         };
+        newTransactions.push(newTx);
         if (onAddTransaction) {
           onAddTransaction(newTx);
-        } else {
-          updateData({ transactions: [newTx, ...data.transactions] });
         }
+      }
+
+      if (!onAddTransaction && newTransactions.length > 0) {
+        updateData({ transactions: [...newTransactions.reverse(), ...data.transactions] });
       }
 
       setAiFeedback({
         text: aiMsg.text,
-        extractedTx: aiMsg.extractedTransaction,
-        isLogged: aiMsg.extractedTransaction?.isLogged,
-        loggedId: newTxId
+        promptText: text,
+        extractedTx: toLog[0] || aiMsg.extractedTransaction,
+        loggedItems: toLog.length > 0 ? toLog : undefined,
+        isLogged: toLog.length > 0,
+        loggedId: loggedIds[0],
+        loggedIds: loggedIds.length > 0 ? loggedIds : undefined
       });
     } catch {
+      // Offline / API fallback: try deterministic local parser before showing error
+      if (!receipt && text && logLocalQuickItems(parseQuickLogInput(text, data))) {
+        return;
+      }
       setAiFeedback({
-        text: 'Could not process command. Please try again or log manually.'
+        text: 'Could not reach RabbAi. Please try again or log manually.',
+        promptText: text
       });
     } finally {
       setIsAiLoading(false);
@@ -514,9 +745,13 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
 
   const handleUndoLog = () => {
     Haptics.light();
-    if (aiFeedback?.loggedId) {
+    const idsToRemove = new Set<string>([
+      ...(aiFeedback?.loggedIds || []),
+      ...(aiFeedback?.loggedId ? [aiFeedback.loggedId] : [])
+    ]);
+    if (idsToRemove.size > 0) {
       updateData({
-        transactions: data.transactions.filter(t => t.id !== aiFeedback.loggedId)
+        transactions: data.transactions.filter(t => !idsToRemove.has(t.id))
       });
       setAiFeedback(prev => prev ? { ...prev, isLogged: false } : null);
     }
@@ -740,12 +975,12 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
     return data.wallets.filter((w: Wallet) => w.name.toLowerCase().includes(q));
   }, [data.wallets, commandText]);
 
-  const recentFiveTransactions = useMemo(() => {
-    return walletTransactions.slice(0, 5);
+  const recentFourTransactions = useMemo(() => {
+    return walletTransactions.slice(0, 4);
   }, [walletTransactions]);
 
   return (
-    <div className="space-y-6 sm:space-y-10 pb-12 sm:pb-16 animate-in fade-in duration-500 w-full max-w-5xl mx-auto">
+    <div className="space-y-6 sm:space-y-7 pb-2 animate-in fade-in duration-500 w-full max-w-5xl mx-auto">
       
       {/* Hidden File Input for Receipt Attachment */}
       <input
@@ -769,7 +1004,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
       {/* CLOUDFLARE HERO SECTION: Title (NO pills) + Universal Centered Bar        */}
       {/* Orchestrated Entrance: Compose box pops first, title slides UP, rest DOWN */}
       {/* ========================================================================= */}
-      <div className={`w-full max-w-4xl mx-auto flex flex-col items-center justify-center pt-2 sm:pt-4 md:pt-12 pb-1 space-y-3 sm:space-y-4 md:space-y-5 relative ${isSearchFocused ? 'z-50' : 'z-30'}`}>
+      <div className={`w-full max-w-4xl mx-auto flex flex-col items-center justify-center pt-2 sm:pt-4 md:pt-8 pb-0 space-y-3 sm:space-y-4 relative ${isSearchFocused ? 'z-50' : 'z-30'}`}>
         
         {/* Clean, Direct Heading (Transitions UP on reload) */}
         <h1 className="animate-hero-text-up text-[20px] sm:text-[26px] md:text-[30px] font-medium text-[var(--text-primary)] text-center">
@@ -893,21 +1128,76 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
             >
               <div className="max-h-[340px] overflow-y-auto space-y-1.5 p-1.5 pr-1 scrollbar-thin">
                 
-                {/* 1. Actions / Dynamic Query */}
+                {/* 1. Actions / Dynamic Query or Instant Quick-Log Preview */}
                 {commandText.trim() && (
                   <div>
-                    <div className="px-3 pt-1 pb-1 text-[12px] font-medium text-[#a1a1a1]">
-                      Actions
+                    <div className="px-3 pt-1 pb-1 text-[12px] font-medium text-[#a1a1a1] flex items-center justify-between">
+                      <span>
+                        {data.settings?.enableAiParsing
+                          ? 'Smart log with RabbAi'
+                          : quickLogPreview
+                            ? `Quick log (${quickLogPreview.items.length} ${quickLogPreview.items.length === 1 ? 'item' : 'items'})`
+                            : 'Actions'}
+                      </span>
+                      {quickLogPreview && (
+                        <span className="font-mono text-[11px] text-[#E3993D]">
+                          Total {formatMoney(quickLogPreview.totalAmount, currency)}
+                        </span>
+                      )}
                     </div>
                     <div
                       onClick={handleSendCommand}
-                      className="h-[36px] px-3 flex items-center justify-between rounded-[6px] hover:bg-[#262626] cursor-pointer text-[#f4f4f5] transition-colors group"
+                      className="px-3 py-2 flex items-center justify-between rounded-[6px] hover:bg-[#262626] cursor-pointer text-[#f4f4f5] transition-colors group"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <ArrowUp size={15} className="text-[#E3993D] shrink-0" weight="bold" />
-                        <span className="truncate text-[14px] text-[#f4f4f5]">
-                          Execute command: <span className="text-white font-medium">"{commandText.trim()}"</span>
-                        </span>
+                      <div className="flex flex-col gap-1 min-w-0 flex-1">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <ArrowUp size={15} className="text-[#E3993D] shrink-0" weight="bold" />
+                          {quickLogPreview ? (
+                            <span className="truncate text-[13.5px] text-[#f4f4f5]">
+                              Press Enter to log{' '}
+                              <span className="text-white font-medium">
+                                {quickLogPreview.items.length === 1
+                                  ? `${quickLogPreview.items[0].description} (${quickLogPreview.items[0].type === TransactionType.INCOME ? '+' : ''}${formatMoney(quickLogPreview.items[0].amount, currency)})`
+                                  : `${quickLogPreview.items.length} transactions`}
+                              </span>
+                              {quickLogPreview.matchedEventName && (
+                                <span className="ml-1.5 text-[11px] text-[#E3993D]">
+                                  · {quickLogPreview.matchedEventName}
+                                </span>
+                              )}
+                            </span>
+                          ) : (
+                            <span className="truncate text-[14px] text-[#f4f4f5]">
+                              {data.settings?.enableAiParsing ? 'Log or ask RabbAi:' : 'Execute command:'}{' '}
+                              <span className="text-white font-medium">"{commandText.trim()}"</span>
+                            </span>
+                          )}
+                        </div>
+                        {quickLogPreview && (
+                          <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                            {quickLogPreview.items.map((item, idx) => (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-[5px] bg-[#1a1a1e] border border-[#2a2a30] text-[#d4d4d8]"
+                              >
+                                <span className="text-white font-medium">{item.description}</span>
+                                <span className="text-[#71717a]">·</span>
+                                <span className="text-[#a1a1aa]">{item.category}</span>
+                                <span className={`font-mono ${item.type === TransactionType.INCOME ? 'text-[var(--status-success-fg)]' : 'text-[#E3993D]'}`}>
+                                  {item.type === TransactionType.INCOME ? '+' : '-'}{formatMoney(item.amount, currency)}
+                                </span>
+                              </span>
+                            ))}
+                            {quickLogPreview.tags.map(tag => (
+                              <span
+                                key={tag}
+                                className="inline-flex items-center text-[10.5px] font-mono px-1.5 py-0.5 rounded-[4px] bg-[#E3993D]/15 text-[#E3993D]"
+                              >
+                                #{tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                       <ArrowRight size={13} strokeWidth={1.5} className="text-[#a0a0a0] group-hover:text-white opacity-0 group-hover:opacity-100 transition-all shrink-0 ml-2" />
                     </div>
@@ -1031,6 +1321,32 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
             </div>
           )}
 
+          {/* 1-Tap Quick-Log Habit Strip */}
+          {oneTapHabits.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+              <span className="text-[11px] font-medium text-[var(--text-muted)] mr-1 select-none">
+                1-tap log:
+              </span>
+              {oneTapHabits.map(habit => (
+                <button
+                  key={habit.id}
+                  type="button"
+                  onClick={() => handleOneTapHabit(habit)}
+                  className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-[6px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] hover:bg-[var(--bg-surface-hover)] text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  title={habit.amount !== null ? `1-tap log ${habit.label} (${formatMoney(habit.amount, currency)})` : `Quick log ${habit.label}`}
+                >
+                  <Plus size={11} strokeWidth={1.5} className="text-[var(--text-muted)] shrink-0" />
+                  <span className="truncate max-w-[120px]">{habit.label}</span>
+                  {habit.amount !== null && (
+                    <span className="font-mono text-[11px] text-[var(--text-primary)]">
+                      {formatMoney(habit.amount, currency)}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Feedback Card */}
           {isAiLoading && (
             <div 
@@ -1056,11 +1372,46 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
                 </button>
               </div>
 
-              {aiFeedback.extractedTx && (
+              {(aiFeedback.loggedItems && aiFeedback.loggedItems.length > 0) ? (
+                <div className="pt-2 border-t border-[var(--border-default)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {aiFeedback.loggedItems.map((item, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[5px] bg-[var(--bg-subtle)] border border-[var(--border-default)]"
+                      >
+                        <span className={`font-mono font-semibold ${
+                          item.type === TransactionType.INCOME ? 'text-[var(--status-success-fg)]' : 'text-[var(--text-primary)]'
+                        }`}>
+                          {item.type === TransactionType.INCOME ? '+' : '-'}{formatMoney(item.amount, currency)}
+                        </span>
+                        <span className="text-[var(--text-muted)]">·</span>
+                        <span className="text-[var(--accent)] font-medium">{item.category}</span>
+                        <span className="text-[var(--text-secondary)] truncate max-w-[140px]">{item.description}</span>
+                      </span>
+                    ))}
+                  </div>
+                  {aiFeedback.isLogged && (
+                    <div className="flex items-center gap-2 ml-auto">
+                      <span className="text-emerald-400 font-medium flex items-center gap-1 text-[11px]">
+                        ✓ Recorded
+                      </span>
+                      <button 
+                        onClick={handleUndoLog}
+                        className="text-[11px] text-[var(--text-muted)] hover:text-red-400 transition-colors cursor-pointer"
+                      >
+                        Undo{aiFeedback.loggedItems.length > 1 ? ` all (${aiFeedback.loggedItems.length})` : ''}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : aiFeedback.extractedTx ? (
                 <div className="pt-2 border-t border-[var(--border-default)] flex items-center justify-between text-[12px]">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-semibold text-[var(--text-primary)]">
-                      {formatMoney(aiFeedback.extractedTx.amount, currency)}
+                    <span className={`font-mono font-semibold ${
+                      aiFeedback.extractedTx.type === TransactionType.INCOME ? 'text-[var(--status-success-fg)]' : 'text-[var(--text-primary)]'
+                    }`}>
+                      {aiFeedback.extractedTx.type === TransactionType.INCOME ? '+' : '-'}{formatMoney(aiFeedback.extractedTx.amount, currency)}
                     </span>
                     <span className="text-[var(--text-secondary)]">•</span>
                     <span className="text-[var(--accent)] font-medium">{aiFeedback.extractedTx.category}</span>
@@ -1079,7 +1430,18 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
                     </div>
                   )}
                 </div>
-              )}
+              ) : onOpenRabbAi && aiFeedback.promptText ? (
+                <div className="pt-2 border-t border-[var(--border-default)] flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onOpenRabbAi({ text: aiFeedback.promptText! })}
+                    className="text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>Continue in RabbAi</span>
+                    <ArrowRight size={11} strokeWidth={1.5} />
+                  </button>
+                </div>
+              ) : null}
             </div>
           )}
         </div>
@@ -1090,12 +1452,21 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
       {/* ========================================================================= */}
       <div className="animate-hero-bottom-down flex flex-col gap-6 sm:gap-7 relative z-10">
         
+        {/* Phase 1: Active Event / Day Mode Context Strip */}
+        <ActiveEventBanner
+          data={data}
+          updateData={updateData}
+          formatMoney={formatMoney}
+          currencySymbol={currency}
+          onOpenEvents={onOpenEvents || (() => setView('events'))}
+        />
+
         {/* CLOUDFLARE 3-COLUMN LOOK: Status | Actions | Recents List */}
-        {/* Free-standing, no outside cards, with 3-dot context menus on each header */}
-        <div ref={menuRef} className="order-2 md:order-1 grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8 items-start">
+        {/* Free-standing, no outside cards, uniform 4-row fixed height */}
+        <div ref={menuRef} className="order-2 md:order-1 grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8 items-stretch">
         
           {/* Column 1: Current Status */}
-          <div className="space-y-2.5 relative">
+          <div className="flex flex-col gap-2.5 relative">
             <div className="flex items-center justify-between text-[13px] text-[var(--text-secondary)] font-normal px-0.5">
               <div 
                 onClick={() => setView('analytics')}
@@ -1147,12 +1518,12 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
               </div>
             )}
 
-            {/* Hairline Status Rows */}
-            <div className="divide-y divide-[var(--border-default)]">
+            {/* Hairline Status Rows (Fixed 4-row height: 4 × 40px = 160px) */}
+            <div className="divide-y divide-[var(--border-default)] h-[160px] flex flex-col">
               {/* Row 1: Active Wallet Balance */}
               <div 
                 onClick={() => setView('control')}
-                className="flex items-center justify-between py-2.5 px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
+                className="h-[40px] flex items-center justify-between px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0 pr-2">
                   <WalletIcon size={14} strokeWidth={1.5} className="text-[var(--text-muted)] group-hover:text-[var(--text-primary)] transition-colors shrink-0" />
@@ -1171,7 +1542,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
               {/* Row 2: Daily Budget Status */}
               <div 
                 onClick={() => setView('control')}
-                className="flex items-center justify-between py-2.5 px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
+                className="h-[40px] flex items-center justify-between px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0 pr-2">
                   <span className={`w-2 h-2 rounded-full shrink-0 ${isOverBudget ? 'bg-[var(--status-error-fg)]' : 'bg-[var(--status-success-fg)]'}`} />
@@ -1190,7 +1561,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
               {/* Row 3: 30-Day Runway */}
               <div 
                 onClick={() => setView('analytics')}
-                className="flex items-center justify-between py-2.5 px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
+                className="h-[40px] flex items-center justify-between px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0 pr-2">
                   <span className="w-2 h-2 rounded-full shrink-0 bg-sky-400" />
@@ -1209,7 +1580,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
               {/* Row 4: Future Liabilities */}
               <div 
                 onClick={() => setView('provisions')}
-                className="flex items-center justify-between py-2.5 px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
+                className="h-[40px] flex items-center justify-between px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0 pr-2">
                   <span className="w-2 h-2 rounded-full shrink-0 bg-amber-400" />
@@ -1229,7 +1600,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
             {/* Cloudflare-style ghost bordered button */}
             <button
               onClick={() => setView('control')}
-              className="w-full mt-2 py-2 px-3 rounded-[6px] border border-[var(--border-default)] hover:border-[var(--border-active)] hover:bg-[var(--bg-surface-hover)] text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full mt-auto py-2 px-3 rounded-[6px] border border-[var(--border-default)] hover:border-[var(--border-active)] hover:bg-[var(--bg-surface-hover)] text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <SlidersHorizontal size={13} strokeWidth={1.5} />
               <span>Configure budget</span>
@@ -1237,7 +1608,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
           </div>
 
           {/* Column 2: Actions */}
-          <div className="space-y-2.5 relative">
+          <div className="flex flex-col gap-2.5 relative">
             <div className="flex items-center justify-between text-[13px] text-[var(--text-secondary)] font-normal px-0.5">
               <div 
                 onClick={() => onAddTransactionRequest(TransactionType.EXPENSE)}
@@ -1297,11 +1668,11 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
               </div>
             )}
 
-            {/* Hairline Action Rows */}
-            <div className="divide-y divide-[var(--border-default)]">
+            {/* Hairline Action Rows (Fixed 4-row height: 4 × 40px = 160px) */}
+            <div className="divide-y divide-[var(--border-default)] h-[160px] flex flex-col">
               <div
                 onClick={() => onAddTransactionRequest(TransactionType.EXPENSE)}
-                className="flex items-center justify-between py-2.5 px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
+                className="h-[40px] flex items-center justify-between px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0 pr-2">
                   <Plus size={14} className="text-[var(--status-error-fg)] shrink-0" strokeWidth={1.5} />
@@ -1314,7 +1685,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
 
               <div
                 onClick={() => onAddTransactionRequest(TransactionType.INCOME)}
-                className="flex items-center justify-between py-2.5 px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
+                className="h-[40px] flex items-center justify-between px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0 pr-2">
                   <ArrowUpRight size={14} className="text-[var(--status-success-fg)] shrink-0" strokeWidth={1.5} />
@@ -1327,7 +1698,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
 
               <div
                 onClick={() => fileInputRef.current?.click()}
-                className="flex items-center justify-between py-2.5 px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
+                className="h-[40px] flex items-center justify-between px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0 pr-2">
                   <Paperclip size={14} className="text-[#fdba74] shrink-0" strokeWidth={1.5} />
@@ -1340,7 +1711,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
 
               <div
                 onClick={() => setIsSimOpen(true)}
-                className="flex items-center justify-between py-2.5 px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
+                className="h-[40px] flex items-center justify-between px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0 pr-2">
                   <Lightning size={14} className="text-[var(--status-warning-fg)] shrink-0" strokeWidth={1.5} />
@@ -1355,7 +1726,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
             {/* Cloudflare-style ghost bordered button */}
             <button
               onClick={() => onAddTransactionRequest(TransactionType.EXPENSE)}
-              className="w-full mt-2 py-2 px-3 rounded-[6px] border border-[var(--border-default)] hover:border-[var(--border-active)] hover:bg-[var(--bg-surface-hover)] text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full mt-auto py-2 px-3 rounded-[6px] border border-[var(--border-default)] hover:border-[var(--border-active)] hover:bg-[var(--bg-surface-hover)] text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <Plus size={13} strokeWidth={1.5} />
               <span>Record transaction</span>
@@ -1363,7 +1734,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
           </div>
 
           {/* Column 3: Recents (Income & Expense) */}
-          <div className="space-y-2.5 relative">
+          <div className="flex flex-col gap-2.5 relative">
             <div className="flex items-center justify-between text-[13px] text-[var(--text-secondary)] font-normal px-0.5">
               <div 
                 onClick={() => setView('history')}
@@ -1415,22 +1786,30 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
               </div>
             )}
 
-            {/* Hairline Recent Transactions (Income and Expense) */}
-            <div className="divide-y divide-[var(--border-default)]">
-              {recentFiveTransactions.length > 0 ? (
-                recentFiveTransactions.map(tx => {
+            {/* Hairline Recent Transactions (Fixed 4-row height: 4 × 40px = 160px) */}
+            <div className="divide-y divide-[var(--border-default)] h-[160px] flex flex-col">
+              {recentFourTransactions.length > 0 ? (
+                recentFourTransactions.map(tx => {
                   const isExp = tx.type === TransactionType.EXPENSE;
                   return (
                     <div
                       key={tx.id}
                       onClick={() => onEditTransaction(tx)}
-                      className="flex items-center justify-between py-2.5 px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors"
+                      className="h-[40px] flex items-center justify-between px-1 hover:bg-[var(--bg-surface-hover)]/60 text-[12.5px] cursor-pointer group transition-colors shrink-0"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                      <div className="flex items-center gap-2 min-w-0 pr-2">
                         <ClockCounterClockwise size={14} className="text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
                         <span className="text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] truncate font-normal">
                           {tx.category} / <span className="text-[var(--text-primary)] font-medium">{tx.note || (isExp ? 'Expense' : 'Income')}</span>
                         </span>
+                        {(tx.tags || []).slice(0, 1).map(tg => (
+                          <span
+                            key={tg}
+                            className="hidden sm:inline-flex shrink-0 px-1.5 py-0.5 rounded-[4px] bg-[var(--bg-subtle)] border border-[var(--border-default)] text-[10px] font-mono text-[var(--text-muted)]"
+                          >
+                            #{tg}
+                          </span>
+                        ))}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <span className={`font-mono text-[11.5px] font-medium ${isExp ? 'text-[var(--text-primary)]' : 'text-[var(--status-success-fg)]'}`}>
@@ -1442,7 +1821,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
                   );
                 })
               ) : (
-                <div className="py-6 text-center text-[12px] text-[var(--text-muted)]">
+                <div className="flex-1 flex items-center justify-center text-[12px] text-[var(--text-muted)]">
                   No recent activity.
                 </div>
               )}
@@ -1451,7 +1830,7 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
             {/* Cloudflare-style ghost bordered button */}
             <button
               onClick={() => setView('history')}
-              className="w-full mt-2 py-2 px-3 rounded-[6px] border border-[var(--border-default)] hover:border-[var(--border-active)] hover:bg-[var(--bg-surface-hover)] text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full mt-auto py-2 px-3 rounded-[6px] border border-[var(--border-default)] hover:border-[var(--border-active)] hover:bg-[var(--bg-surface-hover)] text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <ClockCounterClockwise size={13} strokeWidth={1.5} />
               <span>View all transactions</span>
@@ -1460,280 +1839,10 @@ export const DesktopDashboard: React.FC<DesktopDashboardProps> = ({
 
         </div>
 
-      {/* ========================================================================= */}
-      {/* SECTION DIVIDER & HEADER + BENTO CARD DECK (First below hero on mobile)   */}
-      {/* ========================================================================= */}
-      <div className="order-1 md:order-2 space-y-4 sm:space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 md:pt-6 md:border-t md:border-[var(--border-default)]">
-        <div className="flex items-baseline gap-3">
-          <span className="text-[15px] font-medium text-[var(--text-primary)]">
-            Analytics overview
-          </span>
-          <span className="text-[11px] text-[var(--text-muted)] font-mono">
-            {dateRange.label}
-          </span>
-        </div>
-
-        {/* Cloudflare-Style Date Range Picker with Calendar Popover & Quick Presets */}
-        <CloudflareDateRangePicker
-          value={dateRange}
-          onChange={(newRange) => {
-            setDateRange(newRange);
-          }}
-          onRefresh={() => {
-            setIsRefreshing(true);
-            setTimeout(() => setIsRefreshing(false), 500);
-          }}
-        />
-      </div>
-
-      {/* ========================================================================= */}
-      {/* COMPACT BENTO CARD DECK: Tight, disciplined Cloudflare 12-14px spacing     */}
-      {/* ========================================================================= */}
-      <div className="space-y-3 sm:space-y-3.5">
-
-        {/* BENTO TIER 1: Balance Hero + Spending Sparkline (2 Cards) */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-3.5">
-          {/* Balance Hero (Left) */}
-          <div className="w-full flex">
-          <BalanceHero 
-            balance={balance} 
-            adjustedBalance={adjustedBalance} 
-            totalIncome={totalIncome} 
-            totalExpense={totalExpense} 
-            goalProgress={goalProgress} 
-            currentWallet={currentWallet} 
-            data={data} 
-            updateData={updateData} 
-            formatMoney={formatMoney} 
-            onAddTransactionRequest={onAddTransactionRequest} 
-            refreshing={isRefreshing} 
-          />
-        </div>
-
-        {/* Total Spending Volume & Trend (Right) */}
-        <LayerCard className="w-full px-5 py-4 flex flex-col justify-between h-full">
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[12.5px] font-medium text-[var(--text-secondary)]">
-                Total spending
-              </span>
-              <span className="text-[11px] font-medium text-[var(--text-secondary)] font-mono">
-                {dateRange.label}
-              </span>
-            </div>
-
-            <div className="flex items-baseline justify-between mb-2">
-              <div className="flex items-baseline gap-3">
-                <span className="text-2xl lg:text-3xl font-semibold text-[var(--text-primary)]">
-                  {formatMoney(timeframeExpense, currency)}
-                </span>
-                {deltaPercent > 0 && (
-                  <span className={`inline-flex items-center text-[12px] font-medium font-mono ${
-                    isDeltaLower ? 'text-[var(--status-success-fg)]' : 'text-[var(--status-error-fg)]'
-                  }`}>
-                    {isDeltaLower ? (
-                      <ArrowDownRight size={14} strokeWidth={1.5} className="mr-0.5" />
-                    ) : (
-                      <ArrowUpRight size={14} strokeWidth={1.5} className="mr-0.5" />
-                    )}
-                    {deltaPercent}%
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Clean Recharts Area/Sparkline or Cloudflare No Data Wave */}
-          <div className="h-[145px] w-full mt-2">
-            {timeframeExpense > 0 && chartData.some(d => (d.spent || 0) > 0) ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData} margin={{ top: 10, right: 0, left: -24, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="cfTopSpendGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#F6821F" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#F6821F" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid 
-                    strokeDasharray="2 2" 
-                    vertical={false} 
-                    stroke="var(--border-default)" 
-                  />
-                  <XAxis 
-                    dataKey="name" 
-                    stroke="var(--text-muted)" 
-                    fontSize={10} 
-                    tickLine={false} 
-                    axisLine={false}
-                    dy={5}
-                  />
-                  <YAxis 
-                    stroke="var(--text-muted)" 
-                    fontSize={10} 
-                    tickLine={false} 
-                    axisLine={false}
-                    tickFormatter={(v) => `${v}`}
-                    domain={[0, Math.ceil(maxChartValue * 1.15)]}
-                    orientation="right"
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-strong)',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                      color: 'var(--text-primary)',
-                      padding: '6px 10px'
-                    }}
-                    itemStyle={{ color: 'var(--text-primary)' }}
-                    labelStyle={{ color: 'var(--text-secondary)', marginBottom: '2px', fontSize: '10px' }}
-                    formatter={(val: any) => [formatMoney(Number(val) || 0, currency), 'Spent']}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="spent"
-                    stroke="#F6821F"
-                    strokeWidth={1.5}
-                    fill="url(#cfTopSpendGrad)"
-                    activeDot={{ r: 4, fill: '#F6821F', stroke: 'var(--bg-surface)', strokeWidth: 2 }}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            ) : (
-              <NoDataWave height={145} />
-            )}
-          </div>
-        </LayerCard>
-      </div>
-
-      {/* ========================================================================= */}
-      {/* BENTO TIER 2: 4-Metric Grid (2x2 on phones, 4-col on desktop)             */}
-      {/* ========================================================================= */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
-        {/* 1. Daily Budget Cap */}
-        <DailyBudget 
-          dailySpent={dailySpent} 
-          dailyLimit={dailyLimit} 
-          dailyProgress={dailyProgress} 
-          isOverBudget={isOverBudget} 
-          data={data} 
-          updateData={updateData} 
-          formatMoney={formatMoney} 
-        />
-
-        {/* 2. Financial Stability Score */}
-        <FinancialHealthScore data={data} />
-
-        {/* 3. 30-Day Outlook & Liabilities */}
-        <LayerCard className="px-3.5 py-3 sm:px-5 sm:py-4 flex flex-col justify-between h-full">
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="text-[12.5px] font-medium text-[var(--text-secondary)] truncate">
-                30-day outlook
-              </span>
-              <span className="text-[11px] font-medium text-[var(--text-secondary)] font-mono shrink-0">
-                {balance <= 0 ? '0d runway' : (!isFinite(runwayDays) || runwayDays >= 365) ? '365+d runway' : `${runwayDays}d runway`}
-              </span>
-            </div>
-
-            <div className="mb-3">
-              <div className="text-2xl lg:text-3xl font-semibold text-[var(--text-primary)]">
-                {formatMoney(futureLiability, currency)}
-              </div>
-              <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                Scheduled future liabilities
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div className="h-1.5 w-full bg-[var(--bg-subtle)] rounded-full overflow-hidden mb-2.5">
-              <div 
-                className="h-full bg-[var(--status-warning-fg)] rounded-full transition-all duration-700" 
-                style={{ width: `${Math.min(100, balance > 0 ? (futureLiability / balance) * 100 : (futureLiability > 0 ? 100 : 0))}%` }} 
-              />
-            </div>
-            <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-              <span>Balance impact</span>
-              <span className="font-mono text-[var(--text-primary)] font-medium">
-                {balance > 0 ? Math.round((futureLiability / balance) * 100) : (futureLiability > 0 ? 100 : 0)}%
-              </span>
-            </div>
-          </div>
-        </LayerCard>
-
-        {/* 4. Active Streaks & Discipline */}
-        <StreakDisplay data={data} />
-      </div>
-
-      {/* ========================================================================= */}
-      {/* BENTO TIER 3: Category Allocation & Local Intelligence (2 Columns)        */}
-      {/* ========================================================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-3.5">
-        {/* Category Allocation */}
-        <LayerCard className="w-full px-5 py-4 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-[12.5px] font-medium text-[var(--text-secondary)]">
-                Category allocation
-              </span>
-              <span className="text-[11px] font-medium text-[var(--text-secondary)] font-mono">
-                {categoryTotals.length} active
-              </span>
-            </div>
-
-            <div className="mb-4">
-              <div className="text-2xl font-semibold text-[var(--text-primary)]">
-                {categoryTotals.length > 0 ? categoryTotals[0].name : 'No expenses'}
-              </div>
-              <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                {categoryTotals.length > 0 ? `Leading spending category (${Math.round(categoryTotals[0].percent)}% of total)` : 'No category spend recorded'}
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-3 mt-1 overflow-y-auto max-h-[160px] no-scrollbar">
-            {categoryTotals.length > 0 ? (
-              categoryTotals.slice(0, 4).map(cat => (
-                <div key={cat.id || cat.name} className="space-y-1.5">
-                  <div className="flex justify-between items-center text-[12px]">
-                    <span className="font-medium text-[var(--text-primary)] truncate max-w-[150px]">{cat.name}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[var(--text-secondary)]">{formatMoney(cat.amount, currency)}</span>
-                      <span className="text-[11px] font-mono text-[var(--text-muted)] w-8 text-right">{Math.round(cat.percent)}%</span>
-                    </div>
-                  </div>
-                  <div className="h-1.5 w-full bg-[var(--bg-subtle)] rounded-full overflow-hidden">
-                    <div 
-                      className="h-full rounded-full transition-all duration-700 bg-[var(--accent-solid)]"
-                      style={{ 
-                        width: `${Math.min(100, cat.percent)}%`,
-                        backgroundColor: cat.color || 'var(--accent-solid)'
-                      }}
-                    />
-                  </div>
-                </div>
-              ))
-            ) : (
-              <NoDataWave height={120} />
-            )}
-          </div>
-        </LayerCard>
-
-        {/* Local Advisor / Smart Insights */}
-        <div className="w-full">
-          <LocalAdvisor data={data} formatMoney={formatMoney} />
-        </div>
-      </div>
-
-      </div>
-
       {/* Budget Alerts if any */}
       {budgetAlerts.length > 0 && (
         <BudgetAlerts budgetAlerts={budgetAlerts} data={data} formatMoney={formatMoney} />
       )}
-      </div>
       </div>
 
       {/* Simulator Module */}

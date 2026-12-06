@@ -110,6 +110,26 @@ export const CloudflareDateRangePicker: React.FC<CloudflareDateRangePickerProps>
       }
     },
     {
+      key: '6m',
+      label: 'Last 6 months',
+      getRange: () => {
+        const end = new Date();
+        const start = new Date();
+        start.setMonth(end.getMonth() - 6);
+        return { start, end };
+      }
+    },
+    {
+      key: '12m',
+      label: 'Last 12 months',
+      getRange: () => {
+        const end = new Date();
+        const start = new Date();
+        start.setFullYear(end.getFullYear() - 1);
+        return { start, end };
+      }
+    },
+    {
       key: 'ytd',
       label: 'This Year (YTD)',
       getRange: () => {

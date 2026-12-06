@@ -101,13 +101,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onContinueAsGuest }) => 
   }
 
   return (
-    <div className="min-h-[100dvh] w-full bg-[var(--bg-page)] text-[var(--text-primary)] font-sans flex flex-col lg:flex-row overflow-x-hidden select-none">
+    <div className="min-h-[100dvh] w-full bg-[var(--bg-page)] text-[var(--text-primary)] font-sans flex flex-col lg:flex-row overflow-x-hidden pb-[env(safe-area-inset-bottom,0px)]">
       
       {/* ── Left: Auth Form ── */}
       <div className="w-full lg:w-1/2 min-h-[100dvh] flex flex-col border-b lg:border-b-0 lg:border-r border-[var(--border-default)]">
         
         {/* Header */}
-        <div className="flex-none flex items-center justify-between h-[52px] px-5 sm:px-8">
+        <div className="flex-none flex items-center justify-between min-h-[52px] pt-[env(safe-area-inset-top,0px)] px-5 sm:px-8">
           <div className="flex items-center gap-2">
             <img src="/icon.png" alt="TrackXpense" className="w-5 h-5 rounded-[4px] object-contain shrink-0" />
             <span className="text-[14px] font-semibold tracking-tight text-[var(--text-primary)]">TrackXpense</span>
@@ -178,9 +178,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onContinueAsGuest }) => 
                   placeholder="name@example.com"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
-                  className="w-full h-[38px] px-3 rounded-[6px] bg-transparent border border-[var(--border-default)] focus:border-[var(--text-primary)] text-[13px] text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-colors"
+                  className="w-full h-[42px] sm:h-[38px] px-3 rounded-[6px] bg-transparent border border-[var(--border-default)] focus:border-[var(--text-primary)] text-[14px] sm:text-[13px] text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition-colors"
                   required
                   autoComplete="email"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  enterKeyHint="next"
                 />
               </div>
 

@@ -199,75 +199,78 @@ export const DebtView: React.FC<DebtProps> = ({
     <div className="animate-in fade-in duration-300 w-full mx-auto pb-8 select-none space-y-4">
       
       {/* Header & Add Button */}
-      <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
-        <div>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
           <h2 className="text-[18px] sm:text-[22px] font-semibold text-[var(--text-primary)]">
-            Debts & liabilities
+            Debts &amp; liabilities
           </h2>
-          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
+          <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-0.5">
             Track obligations you owe and credit extended to counterparties.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {selectedIds.length > 0 && (
             <button
               onClick={handleBatchDelete}
-              className="h-[34px] px-3 bg-[var(--status-error-bg)] text-[var(--status-error-fg)] border border-[var(--status-error-fg)]/30 rounded-[6px] text-sm font-medium flex items-center gap-1.5 cursor-pointer"
+              className="btn btn--danger h-[32px] px-3 text-[12px] whitespace-nowrap"
             >
-              <Trash2 size={15} strokeWidth={1.5} />
+              <Trash2 size={14} strokeWidth={1.5} />
               <span>Delete ({selectedIds.length})</span>
             </button>
           )}
 
           <button
             onClick={() => setIsAddOpen(true)}
-            className="btn btn--primary px-4 text-sm flex items-center gap-2 cursor-pointer"
+            className="btn btn--primary h-[32px] px-3.5 text-[12px] whitespace-nowrap"
           >
-            <Plus size={15} strokeWidth={1.5} className="btn__icon" />
+            <Plus size={14} strokeWidth={1.5} className="btn__icon" />
             <span>Add record</span>
           </button>
         </div>
       </div>
 
-      {/* KPI Cards Strip */}
+      {/* KPI Cards Strip (Proper Cloudflare LayerCard Secondary + Primary) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <LayerCard className="px-5 py-4 flex items-center justify-between">
-          <div>
-            <span className="text-sm font-medium text-[var(--text-muted)] block">
-              You owe (payable)
-            </span>
-            <span className="text-[18px] font-semibold font-mono text-[var(--status-error-fg)] mt-0.5 block">
+        <LayerCard>
+          <LayerCard.Secondary className="flex items-center justify-between gap-2">
+            <span className="whitespace-nowrap truncate">You owe</span>
+            <ArrowDownRight size={14} strokeWidth={1.5} className="text-[var(--status-error-fg)] shrink-0" />
+          </LayerCard.Secondary>
+          <LayerCard.Primary className="p-4">
+            <span className="text-[20px] font-semibold font-mono text-[var(--status-error-fg)] block">
               {formatMoney(totalIOwe, currencySymbol)}
             </span>
-          </div>
-          <ArrowDownRight size={22} strokeWidth={1.5} className="text-[var(--status-error-fg)] shrink-0" />
+            <span className="text-[11px] text-[var(--text-muted)] block mt-0.5">Payable</span>
+          </LayerCard.Primary>
         </LayerCard>
 
-        <LayerCard className="px-5 py-4 flex items-center justify-between">
-          <div>
-            <span className="text-sm font-medium text-[var(--text-muted)] block">
-              Owed to you (receivable)
-            </span>
-            <span className="text-[18px] font-semibold font-mono text-[var(--status-success-fg)] mt-0.5 block">
+        <LayerCard>
+          <LayerCard.Secondary className="flex items-center justify-between gap-2">
+            <span className="whitespace-nowrap truncate">Owed to you</span>
+            <ArrowUpRight size={14} strokeWidth={1.5} className="text-[var(--status-success-fg)] shrink-0" />
+          </LayerCard.Secondary>
+          <LayerCard.Primary className="p-4">
+            <span className="text-[20px] font-semibold font-mono text-[var(--status-success-fg)] block">
               {formatMoney(totalOwesMe, currencySymbol)}
             </span>
-          </div>
-          <ArrowUpRight size={22} strokeWidth={1.5} className="text-[var(--status-success-fg)] shrink-0" />
+            <span className="text-[11px] text-[var(--text-muted)] block mt-0.5">Receivable</span>
+          </LayerCard.Primary>
         </LayerCard>
 
-        <LayerCard className="px-5 py-4 flex items-center justify-between">
-          <div>
-            <span className="text-sm font-medium text-[var(--text-muted)] block">
-              Net liability position
-            </span>
-            <span className={`text-[18px] font-semibold font-mono mt-0.5 block ${
+        <LayerCard>
+          <LayerCard.Secondary className="flex items-center justify-between gap-2">
+            <span className="whitespace-nowrap truncate">Net position</span>
+            <HandCoins size={14} strokeWidth={1.5} className="text-[var(--text-muted)] shrink-0" />
+          </LayerCard.Secondary>
+          <LayerCard.Primary className="p-4">
+            <span className={`text-[20px] font-semibold font-mono block ${
               netPosition >= 0 ? 'text-[var(--text-primary)]' : 'text-[var(--status-error-fg)]'
             }`}>
               {formatMoney(netPosition, currencySymbol)}
             </span>
-          </div>
-          <HandCoins size={22} strokeWidth={1.5} className="text-[var(--accent-solid)] shrink-0" />
+            <span className="text-[11px] text-[var(--text-muted)] block mt-0.5">Receivable minus payable</span>
+          </LayerCard.Primary>
         </LayerCard>
       </div>
 

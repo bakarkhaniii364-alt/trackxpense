@@ -8,6 +8,18 @@ license: Complete terms in LICENSE.txt
 
 ---
 
+## 0. Mandatory TrackXpense UI Primitives (Single Source of Truth)
+
+**NEVER** hand-roll raw OS-native form controls (`<select>`, `<input type="checkbox">`, `<input type="date">`, `<input type="number">`) or ad-hoc Tailwind-filled buttons (`bg-[var(--accent-solid)]`). Always import from `components/shared/CommonUI.tsx` (and `components/shared/LayerCard.tsx` for structural cards):
+
+- **Buttons:** `Button` or `.btn` + `.btn--primary | .btn--secondary | .btn--outline | .btn--ghost | .btn--danger`
+- **Dropdowns:** `GlassSelect` / `CustomSelect`
+- **Toggles & Checkboxes:** `ToggleSwitch` (boolean settings) / `GlassCheckbox` (multi-select rows)
+- **Inputs:** `GlassInput` (text), `CurrencyInput` (money/numeric — no OS spinners), `GlassDateInput` (dates)
+- **Cards & Tables:** `LayerCard` (`components/shared/LayerCard.tsx` — `LayerCard.Primary` must ALWAYS stretch flush to the bottom alignment of the outer `LayerCard` via `flex-1`) and `Table` / `ScrollableTable` (`components/shared/Table.tsx`)
+
+---
+
 ## 1. Technical Dashboard Design System
 
 This system is built for high-density, technical interfaces (such as device utility panels, runtime management tools, and cloud deployment dashboards). It prioritizes information clarity, high contrast, and structural boundaries using subtle background shifts (`bg-shift`) and crisp 1px borders rather than heavy ambient glow, floating cards, or drop shadows.

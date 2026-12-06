@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   X,
   Info,
@@ -9,35 +8,52 @@ import {
   FloppyDisk as Save,
   Check,
   PlusCircle,
-  Trash as Trash2
+  Trash as Trash2,
+  Flag,
+  Tag as TagIcon,
+  Plus
 } from '@phosphor-icons/react';
-import { TransactionType, Category, CategoryItem, AppData, Wallet, Transaction } from '../types';
+import { TransactionType, Category, CategoryItem, AppData, Wallet, Transaction, BudgetEvent, EVENT_CATEGORIES } from '../types';
 import { Haptics } from '../services/haptics';
 import { ExchangeRateService, LiveRateTable, SUPPORTED_CURRENCIES } from '../services/ExchangeRateService';
+import { inferCategoryFromNote } from '../utils/quickLogParser';
+import { LedgerEngine } from '../services/LedgerEngine';
 import { GlassDateInput, GlassSelect } from './shared/CommonUI';
 import { CustomSelect } from './shared/CustomSelect';
 import { CategoryIcon } from './shared/CategoryIcon';
+import { BottomSheet } from './shared/BottomSheet';
 
 interface AddTransactionModalProps {
     isOpen: boolean;
     onClose: () => void;
     onAdd: (transaction: Omit<Transaction, 'id'>, isTemplate?: boolean, templateName?: string) => void;
+    onAddBatch?: (transactions: Transaction[]) => void;
+    onTransfer?: (amount: number, fromId: string, toId: string, note: string, dateStr: string, fee?: number) => void;
     data: AppData;
     initialType?: TransactionType;
     initialCategory?: string;
+    initialEventId?: string;
     editingTransaction?: Transaction | null;
     onEdit?: (transaction: Transaction) => void;
+    onCreateEvent?: (event: BudgetEvent) => void;
+    [key: string]: any;
 }
+
+const STARTER_HABIT_TAGS = ['date', 'commute', 'delivery', 'social', 'coffee', 'trip'];
 
 export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({ 
     isOpen, 
     onClose, 
     onAdd, 
+    onAddBatch,
+    onTransfer,
     data,
     initialType = TransactionType.EXPENSE,
     initialCategory,
+    initialEventId,
     editingTransaction,
-    onEdit
+    onEdit,
+    onCreateEvent
 }) => {
     const isEditing = !!editingTransaction;
     const activeWallet = (data.wallets || []).find((w: Wallet) => w.id === data.currentWalletId);
@@ -50,8 +66,73 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
     const [note, setNote] = useState('');
     const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
     const [toWalletId, setToWalletId] = useState<string>('');
+    const [transferFee, setTransferFee] = useState<string>('');
     const [isPrivate, setIsPrivate] = useState(false);
+    const [isOutlier, setIsOutlier] = useState(false);
+    const [isRefund, setIsRefund] = useState(false);
+    const [isSplitSource, setIsSplitSource] = useState(false);
+    const [walletSplits, setWalletSplits] = useState<Array<{ walletId: string; amount: string }>>([]);
+    const [eventId, setEventId] = useState<string>('');
     const [lenderName, setLenderName] = useState('');
+    const [tags, setTags] = useState<string[]>([]);
+    const [tagInput, setTagInput] = useState('');
+    const [hasManuallyPickedCategory, setHasManuallyPickedCategory] = useState(false);
+
+    // Inline Quick Event Creator state
+    const [isCreatingEvent, setIsCreatingEvent] = useState(false);
+    const [newEventName, setNewEventName] = useState('');
+    const [newEventCategory, setNewEventCategory] = useState<string>(EVENT_CATEGORIES[1] || 'Date & Outing');
+
+    // Compute suggested habit tags from history + defaults
+    const suggestedTags = useMemo(() => {
+        const counts: Record<string, number> = {};
+        (data.transactions || []).forEach(t => {
+            (t.tags || []).forEach(tg => {
+                const clean = tg.trim().toLowerCase();
+                if (clean) counts[clean] = (counts[clean] || 0) + 1;
+            });
+        });
+        const fromHistory = Object.entries(counts)
+            .sort((a, b) => b[1] - a[1])
+            .map(([tg]) => tg);
+        const merged = [...fromHistory];
+        for (const starter of STARTER_HABIT_TAGS) {
+            if (!merged.includes(starter)) merged.push(starter);
+        }
+        return merged.filter(tg => !tags.includes(tg)).slice(0, 6);
+    }, [data.transactions, tags]);
+
+    const addTagValue = (raw: string) => {
+        const clean = raw.replace(/^#+/, '').trim().toLowerCase();
+        if (!clean) return;
+        if (!tags.includes(clean)) {
+            setTags(prev => [...prev, clean]);
+        }
+        setTagInput('');
+    };
+
+    const removeTagValue = (target: string) => {
+        setTags(prev => prev.filter(t => t !== target));
+    };
+
+    const handleQuickCreateEvent = () => {
+        const trimmed = newEventName.trim();
+        if (!trimmed || !onCreateEvent) return;
+        Haptics.light();
+        const created: BudgetEvent = {
+            id: `ev_${crypto.randomUUID()}`,
+            name: trimmed,
+            category: newEventCategory,
+            startDate: date || new Date().toISOString().split('T')[0],
+            excludeFromBaseline: true,
+            isActive: false,
+            updated_at: new Date().toISOString()
+        };
+        onCreateEvent(created);
+        setEventId(created.id);
+        setNewEventName('');
+        setIsCreatingEvent(false);
+    };
     
     // Template & Split States
     const [isTemplate, setIsTemplate] = useState(false);
@@ -94,9 +175,8 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
     };
 
     useEffect(() => {
-        if (isOpen) {
-            ExchangeRateService.getLiveRateTable().then(setLiveRateTable).catch(() => {});
-        }
+        if (!isOpen) return;
+        ExchangeRateService.getLiveRateTable().then(setLiveRateTable).catch(() => {});
         setTxCurrency(walletCurrency);
         if (editingTransaction) {
             setType(editingTransaction.type);
@@ -105,9 +185,19 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
             setNote(editingTransaction.note || '');
             setDate(editingTransaction.date ? editingTransaction.date.split('T')[0] : new Date().toISOString().split('T')[0]);
             setToWalletId(editingTransaction.toWalletId || '');
+            setTransferFee(editingTransaction.transferFee ? String(editingTransaction.transferFee) : '');
             setIsPrivate(editingTransaction.isPrivate || false);
+            setIsOutlier(editingTransaction.isOutlier || false);
+            setIsRefund(editingTransaction.isRefund || false);
+            setIsSplitSource(false);
+            setEventId(editingTransaction.eventId || '');
+            setTags(editingTransaction.tags || []);
+            setTagInput('');
+            setHasManuallyPickedCategory(true);
+            setIsCreatingEvent(false);
         } else {
             setType(initialType);
+            setHasManuallyPickedCategory(Boolean(initialCategory));
             if (initialCategory) setCategory(initialCategory);
             else {
                 const cats = (data.categories || []).filter((c: CategoryItem) => {
@@ -115,20 +205,71 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
                     if (initialType === TransactionType.EXPENSE && (c.name === Category.TRANSFER || c.name === 'Transfer')) return false;
                     return true;
                 });
-                if (cats.length > 0) setCategory(cats[0].name);
+                if (cats.length > 0) {
+                    if (initialType === TransactionType.EXPENSE) {
+                        // Smart default: most frequent recent expense category, else time-of-day meal
+                        const recentCounts: Record<string, number> = {};
+                        (data.transactions || [])
+                            .filter(t => t.walletId === data.currentWalletId && t.type === TransactionType.EXPENSE)
+                            .slice(0, 30)
+                            .forEach(t => {
+                                if (cats.some(c => c.name === t.category)) {
+                                    recentCounts[t.category] = (recentCounts[t.category] || 0) + 1;
+                                }
+                            });
+                        const topRecent = Object.entries(recentCounts).sort((a, b) => b[1] - a[1])[0]?.[0];
+                        if (topRecent) {
+                            setCategory(topRecent);
+                        } else {
+                            const hour = new Date().getHours();
+                            const timeCat =
+                                hour >= 5 && hour < 11 ? Category.BREAKFAST :
+                                hour >= 11 && hour < 16 ? Category.LUNCH :
+                                hour >= 16 && hour < 21 ? Category.DINNER :
+                                Category.SNACKS;
+                            setCategory(cats.some(c => c.name === timeCat) ? timeCat : cats[0].name);
+                        }
+                    } else {
+                        setCategory(cats[0].name);
+                    }
+                }
             }
             setAmount('');
             setNote('');
             setDate(new Date().toISOString().split('T')[0]);
             const otherWallets = (data.wallets || []).filter((w: Wallet) => w.id !== data.currentWalletId);
             if (otherWallets.length > 0) setToWalletId(otherWallets[0].id);
+            setTransferFee('');
             setIsPrivate(false);
+            setIsOutlier(false);
+            setIsRefund(false);
+            setIsSplitSource(false);
+            setWalletSplits(
+                (data.wallets || []).length >= 2
+                    ? [
+                        { walletId: data.currentWalletId, amount: '' },
+                        { walletId: otherWallets[0]?.id || data.currentWalletId, amount: '' }
+                      ]
+                    : []
+            );
+            const activeEv = (data.events || []).find(e => e.isActive);
+            setEventId(
+                initialType === TransactionType.EXPENSE
+                    ? (initialEventId || activeEv?.id || '')
+                    : ''
+            );
             setLenderName('');
+            setTags([]);
+            setTagInput('');
+            setIsCreatingEvent(false);
+            setNewEventName('');
             setIsTemplate(false);
             setTemplateName('');
             setIsSplit(false);
         }
-    }, [isOpen, editingTransaction, initialType, initialCategory, data]);
+        // Intentionally omit `data` so creating an event inline never wipes in-progress form fields
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, editingTransaction, initialType, initialCategory, initialEventId]);
 
     useEffect(() => {
         if (!isEditing && !initialCategory) {
@@ -143,7 +284,15 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
         }
     }, [type, data.categories, isEditing, initialCategory]);
 
-    if (!isOpen) return null;
+    // Auto-focus amount input only on fine-pointer desktop devices to avoid mobile keyboard jump during sheet open
+    const amountInputRef = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+        if (!isOpen) return;
+        const isFinePointer = typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches;
+        if (isFinePointer) {
+            requestAnimationFrame(() => amountInputRef.current?.focus());
+        }
+    }, [isOpen]);
 
     // Filter out Transfer from Expense Categories
     const availableCategories = (data.categories || []).filter((c: CategoryItem) => {
@@ -155,7 +304,9 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
     const otherWallets = (data.wallets || []).filter((w: Wallet) => w.id !== data.currentWalletId);
 
     const handleSave = async () => {
-        const numAmount = parseFloat(amount);
+        const isSplitWalletMode = !isEditing && type === TransactionType.EXPENSE && isSplitSource && walletSplits.length > 0;
+        const splitWalletTotal = walletSplits.reduce((s, w) => s + (parseFloat(w.amount) || 0), 0);
+        const numAmount = isSplitWalletMode ? splitWalletTotal : parseFloat(amount);
         if (isNaN(numAmount) || numAmount <= 0) return;
 
         Haptics.light();
@@ -173,6 +324,8 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
 
         const finalAmount = toWalletAmount(numAmount);
         const fxTag = txCode !== walletCode ? ` (${txCurrency}${numAmount})` : '';
+        const pendingTag = tagInput.replace(/^#+/, '').trim().toLowerCase();
+        const finalTags = pendingTag && !tags.includes(pendingTag) ? [...tags, pendingTag] : tags;
 
         if (isEditing && editingTransaction && onEdit) {
             onEdit({
@@ -183,24 +336,66 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
                 note: note ? `${note}${fxTag}` : fxTag.trim(),
                 date: new Date(date).toISOString(),
                 toWalletId: type === TransactionType.TRANSFER ? toWalletId : undefined,
-                isPrivate
+                eventId: type === TransactionType.EXPENSE ? (eventId || undefined) : undefined,
+                tags: finalTags.length > 0 ? finalTags : undefined,
+                isPrivate,
+                isOutlier: type === TransactionType.EXPENSE ? isOutlier : undefined,
+                isRefund: type === TransactionType.EXPENSE ? isRefund : undefined
             });
+        } else if (type === TransactionType.TRANSFER && onTransfer && toWalletId) {
+            const parsedFee = parseFloat(transferFee);
+            const finalFee = !isNaN(parsedFee) && parsedFee > 0 ? toWalletAmount(parsedFee) : 0;
+            onTransfer(finalAmount, data.currentWalletId, toWalletId, note, date, finalFee);
+        } else if (isSplitWalletMode) {
+            const built = LedgerEngine.buildSplitSourceTransactions({
+                sources: walletSplits
+                    .map(ws => ({ walletId: ws.walletId, amount: toWalletAmount(parseFloat(ws.amount) || 0) }))
+                    .filter(ws => ws.walletId && ws.amount > 0),
+                category,
+                dateIso: new Date(date).toISOString(),
+                note: note ? `${note}${fxTag}` : fxTag.trim(),
+                eventId: eventId || undefined,
+                tags: finalTags.length > 0 ? finalTags : undefined,
+                isPrivate,
+                isOutlier,
+                isRefund
+            });
+            if (built.length > 0) {
+                if (onAddBatch) {
+                    onAddBatch(built);
+                } else {
+                    built.forEach(tx => onAdd(tx));
+                }
+            }
         } else {
             if (isSplit && type !== TransactionType.TRANSFER) {
+                const splitTxs: Transaction[] = [];
                 splits.forEach(s => {
                     const splitAmt = parseFloat(s.amount);
                     if (!isNaN(splitAmt) && splitAmt > 0) {
-                        onAdd({
+                        splitTxs.push({
+                            id: `tx_${crypto.randomUUID()}`,
                             amount: toWalletAmount(splitAmt),
                             type,
                             category: s.category,
                             note: s.note ? `${note ? note + ' - ' : ''}${s.note}` : note,
                             date: new Date(date).toISOString(),
                             walletId: data.currentWalletId,
-                            isPrivate
+                            eventId: type === TransactionType.EXPENSE ? (eventId || '') : undefined,
+                            tags: finalTags.length > 0 ? finalTags : undefined,
+                            isPrivate,
+                            isOutlier: type === TransactionType.EXPENSE ? isOutlier : undefined,
+                            isRefund: type === TransactionType.EXPENSE ? isRefund : undefined
                         });
                     }
                 });
+                if (splitTxs.length > 0) {
+                    if (onAddBatch) {
+                        onAddBatch(splitTxs);
+                    } else {
+                        splitTxs.forEach(tx => onAdd(tx));
+                    }
+                }
             } else {
                 const baseNote = (type === TransactionType.INCOME && category === Category.LOAN && lenderName)
                     ? `${note ? note + ' | ' : ''}Lender: ${lenderName}`
@@ -214,7 +409,11 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
                         date: new Date(date).toISOString(),
                         walletId: data.currentWalletId,
                         toWalletId: type === TransactionType.TRANSFER ? toWalletId : undefined,
-                        isPrivate
+                        eventId: type === TransactionType.EXPENSE ? (eventId || '') : undefined,
+                        tags: finalTags.length > 0 ? finalTags : undefined,
+                        isPrivate,
+                        isOutlier: type === TransactionType.EXPENSE ? isOutlier : undefined,
+                        isRefund: type === TransactionType.EXPENSE ? isRefund : undefined
                     },
                     isTemplate,
                     templateName || `${category} Preset`
@@ -238,42 +437,35 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
         setSplits(updated);
     };
 
-    return createPortal(
-        <div className="fixed inset-0 z-[99999] flex items-end sm:items-center justify-center p-0 sm:p-4">
-            {/* Backdrop */}
-            <div 
-                className="fixed inset-0 bg-black/80 transition-opacity" 
-                onClick={() => { Haptics.light(); onClose(); }} 
-            />
-            
-            {/* Universal Modal Container (Bottom Sheet on Mobile, Centered on Desktop) */}
-            <div 
-                role="dialog" 
-                aria-modal="true" 
-                aria-labelledby="add-tx-modal-title"
-                className="relative z-50 bg-[var(--bg-surface)] border border-[var(--border-default)] ring-1 ring-white/5 w-full max-w-[460px] rounded-t-[14px] rounded-b-none sm:rounded-[8px] px-5 sm:px-6 pt-3 sm:py-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] max-h-[92dvh] overflow-y-auto space-y-4 sm:space-y-5 animate-in zoom-in-95 duration-200 text-[var(--text-primary)]"
-            >
-                <div className="sm:hidden w-9 h-1 rounded-full bg-[var(--border-active)] mx-auto" />
-
-                {/* Header: Title, Type Switcher & Close (No border-b separator) */}
-                <div className="flex items-center justify-between">
+    return (
+        <BottomSheet
+            isOpen={isOpen}
+            onClose={onClose}
+            ariaLabelledBy="add-tx-modal-title"
+            maxWidthClass="max-w-[460px]"
+            desktopCentered={true}
+            zIndexClass="z-[var(--z-modal,600)]"
+        >
+            {/* Header: Title, Close, and Responsive Type Switcher */}
+            <div className="flex-none px-5 sm:px-6 pt-1 sm:pt-5 pb-3 space-y-3">
+                <div className="flex items-center justify-between gap-2">
                     <h3 id="add-tx-modal-title" className="text-base font-semibold text-[var(--text-primary)]">
                         {isEditing ? 'Edit transaction' : 'Add transaction'}
                     </h3>
 
                     <div className="flex items-center gap-2">
-                        {/* Segmented Type Pills */}
-                        <div className="tabs">
+                        {/* Desktop inline segmented type pills */}
+                        <div className="hidden sm:inline-flex tabs">
                             {[TransactionType.EXPENSE, TransactionType.INCOME, TransactionType.TRANSFER].map(t => (
                                 <button 
                                     key={t} 
                                     type="button"
+                                    onPointerDown={() => Haptics.selection()}
                                     onClick={() => {
-                                        Haptics.light();
                                         if (!isEditing) setType(t);
                                     }}
                                     disabled={isEditing && t !== type}
-                                    className={`tab h-[22px] px-2.5 text-[11px] font-medium leading-none ${type === t ? 'is-active' : ''} ${isEditing && t !== type ? 'opacity-30' : ''}`}
+                                    className={`tab h-[24px] px-2.5 text-[11.5px] font-medium leading-none ${type === t ? 'is-active' : ''} ${isEditing && t !== type ? 'opacity-30' : ''}`}
                                 >
                                     {t === TransactionType.EXPENSE ? 'Expense' : t === TransactionType.INCOME ? 'Income' : 'Transfer'}
                                 </button>
@@ -282,20 +474,37 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
 
                         <button 
                             type="button"
-                            onClick={() => {
-                                Haptics.light();
-                                onClose();
-                            }} 
-                            className="btn btn--outline btn--icon-sm shrink-0"
+                            onPointerDown={() => Haptics.light()}
+                            onClick={onClose} 
+                            className="w-10 h-10 sm:w-8 sm:h-8 rounded-[8px] sm:rounded-[6px] border border-[var(--border-default)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-subtle)] transition-transform duration-100 ease-out cursor-pointer shrink-0"
                             aria-label="Close"
                         >
-                            <X size={15} strokeWidth={1.5} />
+                            <X size={16} strokeWidth={1.5} />
                         </button>
                     </div>
                 </div>
 
-                {/* Form Fields: Flat Inputs (No Nested Cards) */}
-                <div className="space-y-4 max-h-[60vh] overflow-y-auto no-scrollbar pr-1">
+                {/* Mobile full-width 40px segmented type switcher */}
+                <div className="sm:hidden tabs w-full grid grid-cols-3">
+                    {[TransactionType.EXPENSE, TransactionType.INCOME, TransactionType.TRANSFER].map(t => (
+                        <button 
+                            key={t} 
+                            type="button"
+                            onPointerDown={() => Haptics.selection()}
+                            onClick={() => {
+                                if (!isEditing) setType(t);
+                            }}
+                            disabled={isEditing && t !== type}
+                            className={`tab !h-[36px] w-full text-[13px] font-medium leading-none ${type === t ? 'is-active' : ''} ${isEditing && t !== type ? 'opacity-30' : ''}`}
+                        >
+                            {t === TransactionType.EXPENSE ? 'Expense' : t === TransactionType.INCOME ? 'Income' : 'Transfer'}
+                        </button>
+                    ))}
+                </div>
+            </div>
+
+            {/* Form Fields: Single isolated scroll container (eliminates nested 60vh scroll trap) */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-5 sm:px-6 pb-3 space-y-4">
 
                     {/* Amount Field */}
                     <div className="space-y-1.5">
@@ -315,13 +524,14 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
                             />
                         </div>
                         <input 
+                            ref={amountInputRef}
                             type="text" 
                             inputMode="decimal" 
+                            enterKeyHint="done"
                             value={amount} 
                             onChange={e => setAmount(e.target.value)} 
                             onKeyDown={e => e.key === 'Enter' && handleSave()}
-                            className="w-full h-[46px] bg-[var(--field-bg)] border border-[var(--field-border)] rounded-[8px] px-4 font-mono text-2xl font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
-                            autoFocus
+                            className="w-full h-[48px] bg-[var(--field-bg)] border border-[var(--field-border)] rounded-[8px] px-4 font-mono text-2xl font-semibold text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
                         />
                         {ExchangeRateService.normalizeCode(txCurrency) !== ExchangeRateService.normalizeCode(walletCurrency) && (
                             <p className="text-[12px] font-mono text-[var(--text-secondary)] flex items-center justify-between gap-2 pt-0.5">
@@ -351,9 +561,18 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
                             <label className="text-sm font-medium text-[var(--text-primary)]">Note / annotation</label>
                             <input 
                                 type="text" 
-                                placeholder="Note details..." 
+                                placeholder="e.g. Uber home, coffee, dinner..." 
                                 value={note} 
-                                onChange={e => setNote(e.target.value)} 
+                                onChange={e => {
+                                    const val = e.target.value;
+                                    setNote(val);
+                                    if (!isEditing && !hasManuallyPickedCategory && type !== TransactionType.TRANSFER) {
+                                        const inferred = inferCategoryFromNote(val, type, data);
+                                        if (inferred && availableCategories.some(c => c.name === inferred)) {
+                                            setCategory(inferred);
+                                        }
+                                    }
+                                }} 
                                 className="w-full h-[38px] bg-[var(--bg-subtle)] border border-[var(--border-default)] rounded-[8px] px-3 text-sm text-[var(--text-primary)] outline-none"
                             />
                         </div>
@@ -363,20 +582,114 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
                         </div>
                     </div>
 
-                    {/* Destination Vault (If Transfer) */}
+                    {/* Destination Vault + MFS Fee (If Transfer) */}
                     {type === TransactionType.TRANSFER && (
-                        <div className="space-y-1.5">
-                            <label className="text-sm font-medium text-[var(--text-primary)]">Destination wallet</label>
-                            <GlassSelect 
-                                value={toWalletId} 
-                                onChange={setToWalletId} 
-                                options={data.wallets.filter((w: Wallet) => w.id !== data.currentWalletId).map((w: Wallet) => ({ 
-                                    label: w.name, 
-                                    value: w.id,
-                                    icon: <WalletIcon size={14} className="text-[var(--text-muted)]" />
-                                }))} 
-                                placeholder="Select target wallet..."
-                            />
+                        <div className="space-y-3">
+                            <div className="space-y-1.5">
+                                <label className="text-sm font-medium text-[var(--text-primary)]">Destination wallet</label>
+                                <GlassSelect 
+                                    value={toWalletId} 
+                                    onChange={setToWalletId} 
+                                    options={data.wallets.filter((w: Wallet) => w.id !== data.currentWalletId).map((w: Wallet) => ({ 
+                                        label: w.name, 
+                                        value: w.id,
+                                        icon: <WalletIcon size={14} className="text-[var(--text-muted)]" />
+                                    }))} 
+                                    placeholder="Select target wallet..."
+                                />
+                            </div>
+                            <div className="space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                    <label className="text-sm font-medium text-[var(--text-primary)]">MFS / Transfer fee ({txCurrency})</label>
+                                    <span className="text-[11px] text-[var(--text-muted)]">Auto-logged to MFS Fees</span>
+                                </div>
+                                <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    placeholder="0 (e.g. bKash cash-out charge)"
+                                    value={transferFee}
+                                    onChange={e => setTransferFee(e.target.value)}
+                                    className="w-full h-[38px] bg-[var(--bg-subtle)] border border-[var(--border-default)] rounded-[8px] px-3 font-mono text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+                                />
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Split-Source Payment across 2+ Wallets (Expense only) */}
+                    {!isEditing && type === TransactionType.EXPENSE && (data.wallets || []).length >= 2 && (
+                        <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                                <span className="text-sm font-medium text-[var(--text-primary)]">Payment source</span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        Haptics.light();
+                                        const next = !isSplitSource;
+                                        setIsSplitSource(next);
+                                        if (next) setIsSplit(false);
+                                    }}
+                                    className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                                >
+                                    {isSplitSource ? 'Single wallet' : 'Split across wallets'}
+                                </button>
+                            </div>
+                            {isSplitSource && (
+                                <div className="space-y-2 p-3 rounded-[8px] bg-[var(--bg-subtle)]/50 border border-[var(--border-default)]">
+                                    {walletSplits.map((ws, idx) => (
+                                        <div key={idx} className="flex items-center gap-2">
+                                            <div className="flex-1">
+                                                <GlassSelect
+                                                    value={ws.walletId}
+                                                    onChange={val => {
+                                                        const next = [...walletSplits];
+                                                        next[idx] = { ...next[idx], walletId: val };
+                                                        setWalletSplits(next);
+                                                    }}
+                                                    searchable={false}
+                                                    options={(data.wallets || []).map(w => ({
+                                                        value: w.id,
+                                                        label: w.name,
+                                                        icon: <WalletIcon size={14} className="text-[var(--text-muted)]" />
+                                                    }))}
+                                                />
+                                            </div>
+                                            <input
+                                                type="text"
+                                                inputMode="decimal"
+                                                placeholder="0"
+                                                value={ws.amount}
+                                                onChange={e => {
+                                                    const next = [...walletSplits];
+                                                    next[idx] = { ...next[idx], amount: e.target.value };
+                                                    setWalletSplits(next);
+                                                }}
+                                                className="w-24 h-[34px] bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-[6px] px-2.5 text-[12px] font-mono text-[var(--text-primary)] text-right outline-none"
+                                            />
+                                            {walletSplits.length > 2 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setWalletSplits(walletSplits.filter((_, i) => i !== idx))}
+                                                    className="btn btn--ghost btn--icon-sm text-red-400"
+                                                >
+                                                    <Trash2 size={14} strokeWidth={1.5} />
+                                                </button>
+                                            )}
+                                        </div>
+                                    ))}
+                                    <div className="flex items-center justify-between pt-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => setWalletSplits([...walletSplits, { walletId: data.wallets[0]?.id || '', amount: '' }])}
+                                            className="text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                                        >
+                                            + Add wallet
+                                        </button>
+                                        <span className="text-[11.5px] font-mono text-[var(--text-secondary)]">
+                                            Total: {txCurrency}{walletSplits.reduce((s, w) => s + (parseFloat(w.amount) || 0), 0).toLocaleString()}
+                                        </span>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     )}
 
@@ -399,7 +712,10 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
                             {!isSplit ? (
                                 <GlassSelect 
                                     value={category} 
-                                    onChange={setCategory} 
+                                    onChange={(val) => {
+                                        setCategory(val);
+                                        setHasManuallyPickedCategory(true);
+                                    }} 
                                     options={data.categories.filter((c: CategoryItem) => c.type === type).map((c: CategoryItem) => ({ 
                                         label: c.name, 
                                         value: c.name,
@@ -461,6 +777,190 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
                         </div>
                     )}
 
+                    {/* Event / Occasion Selector (Always available for expenses, with inline + New creator) */}
+                    {type === TransactionType.EXPENSE && (
+                        <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                                <label className="text-sm font-medium text-[var(--text-primary)]">Event / Occasion</label>
+                                <div className="flex items-center gap-2">
+                                    {eventId && !isCreatingEvent && (
+                                        <span className="text-[11px] text-[var(--text-muted)]">
+                                            Auto-grouped
+                                        </span>
+                                    )}
+                                    {onCreateEvent && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsCreatingEvent(!isCreatingEvent)}
+                                            className="text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                                        >
+                                            {isCreatingEvent ? 'Cancel' : '+ New event'}
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+
+                            {isCreatingEvent ? (
+                                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                                    <input
+                                        type="text"
+                                        placeholder="e.g. Date night, Weekend trip..."
+                                        value={newEventName}
+                                        onChange={e => setNewEventName(e.target.value)}
+                                        onKeyDown={e => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                handleQuickCreateEvent();
+                                            }
+                                        }}
+                                        className="flex-1 min-w-0 h-[36px] bg-[var(--bg-subtle)] border border-[var(--border-active)] rounded-[6px] px-3 text-[13px] text-[var(--text-primary)] outline-none"
+                                        autoFocus
+                                    />
+                                    <div className="w-[126px] shrink-0">
+                                        <GlassSelect
+                                            value={newEventCategory}
+                                            onChange={setNewEventCategory}
+                                            searchable={false}
+                                            options={EVENT_CATEGORIES.map(cat => ({ value: cat, label: cat }))}
+                                        />
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={handleQuickCreateEvent}
+                                        disabled={!newEventName.trim()}
+                                        className="btn btn--primary h-[36px] px-3 text-[12px] shrink-0"
+                                    >
+                                        Add
+                                    </button>
+                                </div>
+                            ) : (
+                                <GlassSelect
+                                    value={eventId}
+                                    onChange={setEventId}
+                                    searchable={false}
+                                    options={[
+                                        {
+                                            value: '',
+                                            label: 'None (normal expense)',
+                                            icon: <Flag size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                                        },
+                                        ...(data.events || []).map(ev => ({
+                                            value: ev.id,
+                                            label: `${ev.name}${ev.isActive ? ' (Active)' : ''}`,
+                                            icon: <Flag size={14} strokeWidth={1.5} className={ev.isActive ? 'text-[var(--status-success-fg)]' : 'text-[var(--text-muted)]'} />
+                                        }))
+                                    ]}
+                                    placeholder="None (normal expense)"
+                                />
+                            )}
+                        </div>
+                    )}
+
+                    {/* Lightweight Habit #Tags (Expenses & Income) */}
+                    {type !== TransactionType.TRANSFER && (
+                        <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                                <label className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                                    <TagIcon size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                                    <span>Habit tags</span>
+                                </label>
+                                <span className="text-[11px] text-[var(--text-muted)]">Optional</span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 min-h-[38px] bg-[var(--bg-subtle)] border border-[var(--border-default)] rounded-[8px] px-2.5 py-1.5">
+                                {tags.map(tg => (
+                                    <span
+                                        key={tg}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-active)] text-[11.5px] font-mono text-[var(--text-primary)]"
+                                    >
+                                        <span>#{tg}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => removeTagValue(tg)}
+                                            className="text-[var(--text-muted)] hover:text-[var(--status-error-fg)] cursor-pointer"
+                                            aria-label={`Remove tag ${tg}`}
+                                        >
+                                            <X size={11} strokeWidth={1.5} />
+                                        </button>
+                                    </span>
+                                ))}
+                                <input
+                                    type="text"
+                                    value={tagInput}
+                                    onChange={e => setTagInput(e.target.value)}
+                                    onKeyDown={e => {
+                                        if (e.key === 'Enter' || e.key === ',') {
+                                            e.preventDefault();
+                                            addTagValue(tagInput);
+                                        } else if (e.key === 'Backspace' && !tagInput && tags.length > 0) {
+                                            removeTagValue(tags[tags.length - 1]);
+                                        }
+                                    }}
+                                    onBlur={() => {
+                                        if (tagInput.trim()) addTagValue(tagInput);
+                                    }}
+                                    placeholder={tags.length === 0 ? 'Add tag (e.g. date, commute)...' : 'Add tag...'}
+                                    className="flex-1 min-w-[110px] bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+                                />
+                            </div>
+
+                            {suggestedTags.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                    {suggestedTags.map(tg => (
+                                        <button
+                                            key={tg}
+                                            type="button"
+                                            onClick={() => {
+                                                Haptics.light();
+                                                addTagValue(tg);
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-active)] text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                                        >
+                                            <Plus size={10} strokeWidth={1.5} />
+                                            <span>#{tg}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* Refund / Cashback & Outlier Flags (Expense only) */}
+                    {type === TransactionType.EXPENSE && (
+                        <div className="space-y-2.5 pt-1">
+                            <div className="flex items-center justify-between">
+                                <div>
+                                    <span className="text-sm font-medium text-[var(--text-primary)] block">Refund / Cashback</span>
+                                    <span className="text-[11px] text-[var(--text-muted)]">Credits wallet &amp; reduces category spend</span>
+                                </div>
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={isRefund}
+                                    onClick={() => { Haptics.light(); setIsRefund(!isRefund); }}
+                                    className={`toggle-switch ${isRefund ? 'is-active' : ''}`}
+                                >
+                                    <div className="toggle-switch-thumb" />
+                                </button>
+                            </div>
+                            <div className="flex items-center justify-between">
+                                <div>
+                                    <span className="text-sm font-medium text-[var(--text-primary)] block">Mark as outlier</span>
+                                    <span className="text-[11px] text-[var(--text-muted)]">Exclude one-off purchase from daily burn &amp; runway</span>
+                                </div>
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={isOutlier}
+                                    onClick={() => { Haptics.light(); setIsOutlier(!isOutlier); }}
+                                    className={`toggle-switch ${isOutlier ? 'is-active' : ''}`}
+                                >
+                                    <div className="toggle-switch-thumb" />
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Stealth Ghost Mode Toggle */}
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -510,26 +1010,24 @@ export const AddTransactionModal: React.FC<AddTransactionModalProps> = ({
                     )}
                 </div>
 
-                {/* Modal Footer Buttons (No border-t separator) */}
-                <div className="flex justify-end gap-2.5 pt-2">
+                {/* Sticky Modal Footer Buttons */}
+                <div className="flex-none flex justify-end gap-2.5 px-5 sm:px-6 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:pb-5 border-t border-[var(--border-default)] bg-[var(--bg-surface)]">
                     <button
                         type="button"
-                        onClick={() => { Haptics.light(); onClose(); }}
-                        className="btn btn--outline h-[32px] px-3.5 text-[12px]"
+                        onClick={onClose}
+                        className="btn btn--outline flex-1 sm:flex-none !h-[44px] sm:!h-[34px] px-4 text-[13.5px] sm:text-[12.5px]"
                     >
                         Cancel
                     </button>
                     <button
                         type="button"
                         onClick={handleSave}
-                        disabled={!amount}
-                        className="btn btn--primary h-[32px] px-4 text-[12px]"
+                        disabled={isSplitSource ? walletSplits.reduce((s, w) => s + (parseFloat(w.amount) || 0), 0) <= 0 : !amount}
+                        className="btn btn--primary flex-1 sm:flex-none !h-[44px] sm:!h-[34px] px-4 text-[13.5px] sm:text-[12.5px]"
                     >
-                        {isEditing ? 'Save changes' : 'Execute transaction'}
+                        {isEditing ? 'Save changes' : isRefund ? 'Log refund' : 'Execute transaction'}
                     </button>
                 </div>
-            </div>
-        </div>,
-        document.body
+        </BottomSheet>
     );
 };

@@ -6,6 +6,7 @@ export interface StreamedMarkdownRendererProps {
   className?: string;
   isStreaming?: boolean;
   onComplete?: () => void;
+  onTick?: () => void;
   charsPerTick?: number;
   tickIntervalMs?: number;
 }
@@ -14,12 +15,14 @@ const StreamedMarkdownContent: React.FC<{
   content: string;
   className: string;
   onComplete?: () => void;
+  onTick?: () => void;
   charsPerTick: number;
   tickIntervalMs: number;
 }> = ({
   content,
   className,
   onComplete,
+  onTick,
   charsPerTick,
   tickIntervalMs
 }) => {
@@ -39,6 +42,16 @@ const StreamedMarkdownContent: React.FC<{
   useEffect(() => {
     onCompleteRef.current = onComplete;
   }, [onComplete]);
+
+  const onTickRef = useRef(onTick);
+  useEffect(() => {
+    onTickRef.current = onTick;
+  }, [onTick]);
+
+  // Notify parent on every committed character tick so live auto-scroll follows smoothly
+  useEffect(() => {
+    onTickRef.current?.();
+  }, [displayedChars]);
 
   const isFinished = displayedChars >= targetContent.length;
   const hasCalledCompleteRef = useRef(false);
@@ -105,6 +118,7 @@ export const StreamedMarkdownRenderer: React.FC<StreamedMarkdownRendererProps> =
   className = '',
   isStreaming = false,
   onComplete,
+  onTick,
   charsPerTick = 5,
   tickIntervalMs = 24
 }) => {
@@ -118,6 +132,7 @@ export const StreamedMarkdownRenderer: React.FC<StreamedMarkdownRendererProps> =
       content={content}
       className={className}
       onComplete={onComplete}
+      onTick={onTick}
       charsPerTick={charsPerTick}
       tickIntervalMs={tickIntervalMs}
     />

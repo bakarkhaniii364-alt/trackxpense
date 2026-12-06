@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { Transaction, ViewState, TransactionType, AppData, Wallet, WalletType, Debt, TransactionTemplate, DebtPayment, Category, CategoryItem, ThemeOption } from './types';
 import { PredictiveEngine } from './services/PredictiveEngine';
+import { LedgerEngine } from './services/LedgerEngine';
 import * as StorageService from './services/storage';
 import { AddTransactionModal } from './components/AddTransactionModal';
 import { DesktopDashboard } from './components/pc/DesktopDashboard';
@@ -15,6 +16,9 @@ import { loadRabbAiConversations, saveRabbAiConversations, RabbAiConversation } 
 // Route Code-Splitting with React.lazy
 const RabbAiView = React.lazy(() => import('./components/views/RabbAiView').then(m => ({ default: m.RabbAiView })));
 const HistoryView = React.lazy(() => import('./components/HistoryView').then(m => ({ default: m.HistoryView })));
+const EventsView = React.lazy(() => import('./components/events/EventsView').then(m => ({ default: m.EventsView })));
+const IncomeStreamsView = React.lazy(() => import('./components/IncomeStreamsView').then(m => ({ default: m.IncomeStreamsView })));
+const GoalsView = React.lazy(() => import('./components/GoalsView').then(m => ({ default: m.GoalsView })));
 const DebtView = React.lazy(() => import('./components/DebtView').then(m => ({ default: m.DebtView })));
 const AnalyticsView = React.lazy(() => import('./components/AnalyticsView').then(m => ({ default: m.AnalyticsView })));
 const DesktopIdentity = React.lazy(() => import('./components/pc/DesktopManagement').then(m => ({ default: m.DesktopIdentity })));
@@ -30,6 +34,8 @@ import { StealthOverlay } from './components/StealthOverlay';
 import { CommandPalette } from './components/CommandPalette';
 import { PrivacyShield } from './services/crypto';
 import { Haptics } from './services/haptics';
+import { Capacitor } from '@capacitor/core';
+import { StatusBar, Style as StatusBarStyle } from '@capacitor/status-bar';
 import { Sidebar } from './components/Sidebar';
 import { 
   Trash as Trash2, 
@@ -49,6 +55,7 @@ import { AppSkeleton } from './components/ui/Skeletons';
 import { useAuth } from './hooks/useAuth';
 import { AuthScreen } from './components/AuthScreen';
 import { syncEngine } from './services/SyncEngine';
+import { VaultBackupService } from './services/vaultBackup';
 import { ExchangeRateService } from './services/ExchangeRateService';
 import { AuditLogger } from './services/auditLog';
 import { validateAmount, sanitizeNote } from './utils/validation';
@@ -69,8 +76,9 @@ export default function App() {
   const [activeSubTab, setActiveSubTab] = useState<string | undefined>(initialRoute.subTab);
 
   const [isAddOpen, setIsAddOpen] = useState(false);
-  const [addModalData, setAddModalData] = useState<{ type: TransactionType, category?: string, amount?: number, note?: string }>({ type: TransactionType.EXPENSE });
+  const [addModalData, setAddModalData] = useState<{ type: TransactionType, category?: string, amount?: number, note?: string, eventId?: string }>({ type: TransactionType.EXPENSE });
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [focusedEventId, setFocusedEventId] = useState<string | null>(null);
   
   const [data, setData] = useState<AppData | null>(null);
   const dataRef = useRef<AppData | null>(null);
@@ -104,6 +112,7 @@ export default function App() {
   const [newWalletName, setNewWalletName] = useState('');
   const [newWalletCurrency, setNewWalletCurrency] = useState('$');
   const [newWalletIsGoal, setNewWalletIsGoal] = useState(false);
+  const [newWalletIncludeInSpendable, setNewWalletIncludeInSpendable] = useState(true);
   const [newWalletTarget, setNewWalletTarget] = useState<number>(0);
   const [newWalletColor, setNewWalletColor] = useState<ThemeOption>('amber');
   const [isStealthActive, setIsStealthActive] = useState(false);
@@ -197,23 +206,28 @@ export default function App() {
     }
 
     const filtered = conversations.filter(c => c.id !== id);
-    if (filtered.length === 0) {
-      const fresh: RabbAiConversation = {
-        id: `conv_${Date.now()}`,
-        title: 'New conversation',
-        messages: [],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-      setConversations([fresh]);
-      saveRabbAiConversations([fresh]);
-      setActiveConvId(fresh.id);
+    if (filtered.length === 0 || activeConvId === id) {
+      const existingEmpty = filtered.find(c => (c.messages || []).length === 0);
+      if (existingEmpty) {
+        setConversations(filtered);
+        saveRabbAiConversations(filtered);
+        setActiveConvId(existingEmpty.id);
+      } else {
+        const fresh: RabbAiConversation = {
+          id: `conv_${Date.now()}`,
+          title: 'New conversation',
+          messages: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        };
+        const updatedList = [fresh, ...filtered];
+        setConversations(updatedList);
+        saveRabbAiConversations(updatedList);
+        setActiveConvId(fresh.id);
+      }
     } else {
       setConversations(filtered);
       saveRabbAiConversations(filtered);
-      if (activeConvId === id) {
-        setActiveConvId(filtered[0].id);
-      }
     }
 
     setDeleteConvModal({
@@ -257,7 +271,10 @@ export default function App() {
         if (window.scrollY !== 0) window.scrollTo(0, 0);
         if (document.documentElement.scrollTop !== 0) document.documentElement.scrollTop = 0;
         if (document.body.scrollTop !== 0) document.body.scrollTop = 0;
-        if (mainRef.current && mainRef.current.scrollTop !== 0) mainRef.current.scrollTop = 0;
+        // Only lock mainRef scrollTop in RabbAi chat view; other views must preserve scroll position when typing
+        if (view === 'rabbai' && mainRef.current && mainRef.current.scrollTop !== 0) {
+          mainRef.current.scrollTop = 0;
+        }
       } else {
         setVisualViewportHeight(null);
       }
@@ -348,6 +365,18 @@ export default function App() {
         setData(localData);
       }
 
+      // Phase 4: Automated daily local snapshot (100% on-device ring buffer)
+      if (localData?.settings?.autoDailySnapshots !== false) {
+        VaultBackupService.ensureDailySnapshot(localData).catch(() => {});
+      }
+
+      // Phase 4: Local-only sovereign mode skips all cloud sync
+      if (localData?.settings?.localOnlyMode) {
+        dataRef.current = localData;
+        setData(localData);
+        return;
+      }
+
       // Flush any pending local writes BEFORE pulling from cloud so reload never clobbers recent edits
       if (!needsMigration) {
         await syncEngine.flush();
@@ -426,9 +455,9 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
-    if (user) {
+    if (user && !dataRef.current?.settings?.localOnlyMode) {
         syncEngine.initializeRealtime(user.id, async () => {
-            if (syncEngine.shouldIgnoreRealtimeEcho() || await syncEngine.hasPendingChanges()) {
+            if (dataRef.current?.settings?.localOnlyMode || syncEngine.shouldIgnoreRealtimeEcho() || await syncEngine.hasPendingChanges()) {
                 return;
             }
             const cloudData = await syncEngine.pull(user.id);
@@ -450,6 +479,7 @@ export default function App() {
       dashboard: 'Dashboard',
       rabbai: 'RabbAi Assistant',
       history: 'History',
+      events: 'Events',
       analytics: 'Analytics',
       debts: 'Debts',
       identity: 'Profile Settings',
@@ -492,6 +522,26 @@ export default function App() {
       document.body.className = classes;
       document.documentElement.setAttribute('data-mode', isDark ? 'dark' : 'light');
       document.documentElement.setAttribute('data-theme', 'kumo');
+
+      // Sync browser chrome theme-color meta tags with active app theme
+      const themeBg = isDark ? '#030303' : '#FAFAFA';
+      const themeMetas = document.querySelectorAll('meta[name="theme-color"]');
+      if (themeMetas.length > 0) {
+        themeMetas.forEach((meta) => {
+          meta.setAttribute('content', themeBg);
+        });
+      } else {
+        const meta = document.createElement('meta');
+        meta.name = 'theme-color';
+        meta.content = themeBg;
+        document.head.appendChild(meta);
+      }
+
+      // Sync native Capacitor StatusBar when running on iOS/Android
+      if (Capacitor.isNativePlatform()) {
+        StatusBar.setStyle({ style: isDark ? StatusBarStyle.Dark : StatusBarStyle.Light }).catch(() => {});
+        StatusBar.setBackgroundColor({ color: themeBg }).catch(() => {});
+      }
     }
   }, [data, isDesktop]);
 
@@ -525,7 +575,7 @@ export default function App() {
     setData(next);
     StorageService.saveAppData(next);
 
-    if (user) {
+    if (user && !next.settings?.localOnlyMode) {
       // 1. Wallets diff
       if (newData.wallets && newData.wallets !== prev.wallets) {
         const prevMap = new Map(prev.wallets.map(w => [w.id, w]));
@@ -729,7 +779,7 @@ export default function App() {
      return () => window.removeEventListener('popstate', onPopState);
   }, [isSidebarOpen, isWalletModalOpen, isAddOpen, deleteConfirmation, isUnsavedModalOpen, view]);
 
-  const handleOnboardingComplete = (name: string, balance: number, dailyGoal: number, currencySymbol?: string, enableAi: boolean = false) => {
+  const handleOnboardingComplete = (name: string, balance: number, dailyGoal: number, currencySymbol?: string, enableAi: boolean = false, essentialDailyEstimate: number = 0) => {
       if (!data) return;
       
       let newTransactions = [...data.transactions];
@@ -760,16 +810,31 @@ export default function App() {
         : data.wallets;
 
       updateData({
-          profile: { ...data.profile, name: name || 'User', dailyGoal: dailyGoal || 0 },
+          profile: {
+            ...data.profile,
+            name: name || 'User',
+            dailyGoal: dailyGoal || 0,
+            lifestyleDailyEstimate: dailyGoal || 0,
+            essentialDailyEstimate: essentialDailyEstimate || 0
+          },
           settings: updatedSettings,
           wallets: updatedWallets,
           transactions: newTransactions
       });
   };
 
-  const handleAddWallet = (name: string, type: WalletType, target: number, currency?: string, color?: ThemeOption) => {
+  const handleAddWallet = (name: string, type: WalletType, target: number, currency?: string, color?: ThemeOption, includeInSpendable?: boolean) => {
     if (!data) return;
-    const newWallet: Wallet = { id: crypto.randomUUID(), name, type, targetAmount: target, currency, color, updated_at: new Date().toISOString() };
+    const newWallet: Wallet = {
+      id: crypto.randomUUID(),
+      name,
+      type,
+      targetAmount: target,
+      currency,
+      color,
+      includeInSpendable: includeInSpendable !== undefined ? includeInSpendable : type !== 'GOAL',
+      updated_at: new Date().toISOString()
+    };
     updateData({ wallets: [...data.wallets, newWallet], currentWalletId: newWallet.id });
     setIsWalletModalOpen(false);
   };
@@ -824,11 +889,23 @@ export default function App() {
       return;
     }
 
+    // Phase 1: Auto-tag to active Event / Day Mode if expense has no explicit eventId
+    const activeEvent = (current.events || []).find(e => e.isActive);
+    const resolvedEventId =
+      t.eventId === ''
+        ? undefined
+        : t.eventId !== undefined
+          ? t.eventId
+          : t.type === TransactionType.EXPENSE && activeEvent
+            ? activeEvent.id
+            : undefined;
+
     const newTx: Transaction = { 
       ...t, 
       id: t.id ? String(t.id) : crypto.randomUUID(),
       amount: valid.sanitizedAmount, 
-      note: sanitizeNote(t.note), 
+      note: sanitizeNote(t.note),
+      eventId: resolvedEventId,
       updated_at: new Date().toISOString() 
     };
 
@@ -865,6 +942,31 @@ export default function App() {
     });
     AuditLogger.log('TX_CREATE', newTx.id, `Created ${newTx.type} of ${newTx.amount} (${newTx.category})`, user?.id);
     
+    setIsAddOpen(false);
+    Haptics.success();
+  };
+
+  const handleAddTransactionBatch = (txs: Transaction[]) => {
+    const current = dataRef.current;
+    if (!current || txs.length === 0) return;
+
+    const sanitized: Transaction[] = txs
+      .map(t => {
+        const valid = validateAmount(t.amount);
+        if (!valid.isValid) return null;
+        return {
+          ...t,
+          id: t.id ? String(t.id) : crypto.randomUUID(),
+          amount: valid.sanitizedAmount,
+          note: sanitizeNote(t.note),
+          updated_at: new Date().toISOString()
+        } as Transaction;
+      })
+      .filter((x): x is Transaction => x !== null);
+
+    if (sanitized.length === 0) return;
+    updateData({ transactions: [...sanitized, ...current.transactions] });
+    AuditLogger.log('TX_CREATE', sanitized[0].id, `Created batch of ${sanitized.length} transactions`, user?.id);
     setIsAddOpen(false);
     Haptics.success();
   };
@@ -958,7 +1060,7 @@ export default function App() {
       updateData({ debts: [newDebt, ...data.debts] });
   };
 
-  const handleTransfer = async (amount: number, fromId: string, toId: string, note: string, dateStr: string) => {
+  const handleTransfer = async (amount: number, fromId: string, toId: string, note: string, dateStr: string, fee: number = 0) => {
     if (!data) return;
 
     const valid = validateAmount(amount);
@@ -974,62 +1076,53 @@ export default function App() {
     const toCurr = toWallet?.currency || data.settings.currencySymbol || '$';
 
     // Transfer Balance Guard: Check source wallet balance
-    const fromWalletTxs = data.transactions.filter(t => t.walletId === fromId);
-    const fromBalance = fromWalletTxs.filter(t => t.type === TransactionType.INCOME).reduce((s, t) => s + t.amount, 0)
-      - fromWalletTxs.filter(t => t.type === TransactionType.EXPENSE).reduce((s, t) => s + t.amount, 0);
-    if (transferAmount > fromBalance) {
+    const fromBalance = LedgerEngine.getWalletTotals(data.transactions, fromId).balance;
+    if (transferAmount + (fee > 0 ? fee : 0) > fromBalance) {
       showToast(`Notice: Transfer amount exceeds available balance in ${fromWallet?.name || 'wallet'}.`, 'info');
     }
 
-    const timestamp = Date.now();
     const dateTime = getDateTime(dateStr);
-    const now = new Date().toISOString();
 
     let receivedAmount = transferAmount;
     if (fromCurr !== toCurr) {
       receivedAmount = await ExchangeRateService.convertAmount(transferAmount, fromCurr, toCurr);
     }
 
-    const outId = crypto.randomUUID();
-    const inId = crypto.randomUUID();
+    const builtTxs = LedgerEngine.buildTransferTransactions({
+      amount: transferAmount,
+      receivedAmount,
+      fromWalletId: fromId,
+      toWalletId: toId,
+      fromWalletName: fromWallet?.name || 'Wallet',
+      toWalletName: toWallet?.name || 'Wallet',
+      dateIso: dateTime,
+      note: `${fromCurr !== toCurr ? `(Exchange: ${toCurr}${receivedAmount}) ` : ''}${note || ''}`.trim(),
+      fee: fee > 0 ? fee : 0
+    });
 
-    const txOut: Transaction = { 
-      id: outId, 
-      amount: transferAmount, 
-      type: TransactionType.EXPENSE, 
-      category: Category.TRANSFER, 
-      date: dateTime, 
-      note: `To: ${toWallet?.name || 'Wallet'} ${fromCurr !== toCurr ? `(Exchange: ${toCurr}${receivedAmount})` : ''} - ${note}`.trim(), 
-      walletId: fromId, 
-      updated_at: now 
-    };
-
-    const txIn: Transaction = { 
-      id: inId, 
-      amount: receivedAmount, 
-      type: TransactionType.INCOME, 
-      category: Category.TRANSFER, 
-      date: dateTime, 
-      note: `From: ${fromWallet?.name || 'Wallet'} ${fromCurr !== toCurr ? `(Exchange: ${fromCurr}${amount})` : ''} - ${note}`.trim(), 
-      walletId: toId, 
-      updated_at: now 
-    };
-    
-    AuditLogger.log('TRANSFER', outId, `Transferred ${fromCurr}${amount} to ${toWallet?.name} (${toCurr}${receivedAmount})`, user?.id);
-    updateData({ transactions: [txIn, txOut, ...data.transactions] });
+    AuditLogger.log(
+      'TRANSFER',
+      builtTxs[0].id,
+      `Transferred ${fromCurr}${amount} to ${toWallet?.name} (${toCurr}${receivedAmount})${fee > 0 ? ` + fee ${fromCurr}${fee}` : ''}`,
+      user?.id
+    );
+    updateData({ transactions: [...builtTxs, ...data.transactions] });
     setIsAddOpen(false);
   };
 
   const handleUndoDelete = () => {
     if (undoToast?.tx && data) {
-      updateData({ transactions: [undoToast.tx, ...data.transactions] });
+      updateData({
+        transactions: [undoToast.tx, ...data.transactions],
+        deletedTransactions: (data.deletedTransactions || []).filter(t => t.id !== undoToast.tx.id)
+      });
       AuditLogger.log('TX_RESTORE', undoToast.tx.id, `Restored deleted transaction ${undoToast.tx.category}`, user?.id);
       setUndoToast(null);
       Haptics.success();
     }
   };
 
-  const openAddModal = (e?: React.MouseEvent, type: TransactionType = TransactionType.EXPENSE, quickData?: { category?: string, amount?: number, note?: string }) => {
+  const openAddModal = (e?: React.MouseEvent, type: TransactionType = TransactionType.EXPENSE, quickData?: { category?: string, amount?: number, note?: string, eventId?: string }) => {
       if (e) {
           e.preventDefault();
           e.stopPropagation();
@@ -1037,6 +1130,11 @@ export default function App() {
       setEditingTx(null);
       setAddModalData({ type, ...quickData });
       setIsAddOpen(true);
+  };
+
+  const handleOpenEvents = (eventId?: string) => {
+      setFocusedEventId(eventId || null);
+      requestViewChange('events');
   };
   
   const openEditModal = (t: Transaction) => {
@@ -1155,34 +1253,34 @@ export default function App() {
       )}
       
       <div className="flex-1 min-w-0 min-h-0 w-full max-w-full flex flex-col overflow-hidden overflow-x-hidden h-full relative z-10">
-        {/* Header - Mobile (Solid Kumo Surface) */}
+        {/* Header - Mobile (Translucent Apple Chrome) */}
         {!isDesktop && (
-          <header className={`flex-none pt-[calc(env(safe-area-inset-top,0px)+6px)] pb-2 px-3.5 border-b z-40 select-none ${
+          <header className={`flex-none pt-[calc(env(safe-area-inset-top,0px)+6px)] pb-2 px-3.5 z-40 select-none ${
             view === 'rabbai'
-              ? 'bg-[var(--bg-page)] border-transparent'
-              : 'bg-[var(--bg-page)] border-[var(--border-default)]'
+              ? 'bg-[var(--bg-page)] border-b border-transparent'
+              : 'mobile-chrome-header'
           }`}>
-            <div className="flex items-center justify-between gap-2 w-full max-w-2xl mx-auto min-h-[38px]">
+            <div className="flex items-center justify-between gap-2 w-full max-w-2xl mx-auto min-h-[44px]">
               {view === 'rabbai' ? (
                 <>
                   {/* Left: Back button + History dropdown */}
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1 min-w-0">
                     <button
                       type="button"
+                      onPointerDown={() => Haptics.light()}
                       onClick={() => {
-                        Haptics.light();
                         requestViewChange('dashboard');
                       }}
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
                       title="Back to Home"
                     >
-                      <ChevronLeft size={18} strokeWidth={1.5} />
+                      <ChevronLeft size={19} strokeWidth={1.5} />
                     </button>
                     <div ref={rabbaiDropdownRef} className="relative">
                       <button
                         type="button"
                         onClick={() => setIsRabbaiConvDropdownOpen(!isRabbaiConvDropdownOpen)}
-                        className="flex items-center gap-1 text-[13px] font-medium text-[var(--text-primary)] hover:text-white min-h-[36px] px-1.5 rounded-[6px] cursor-pointer transition-colors"
+                        className="flex items-center gap-1 text-[13px] font-medium text-[var(--text-primary)] min-h-[44px] px-2 rounded-[8px] active:scale-[0.98] active:bg-[var(--bg-surface-hover)] cursor-pointer transition-transform duration-100 ease-out"
                       >
                         <span className="truncate max-w-[170px]">{activeRabbAiConv?.title || 'New conversation'}</span>
                         <ChevronDown size={12} className="text-[var(--text-muted)] shrink-0 stroke-[1.5px]" />
@@ -1191,14 +1289,13 @@ export default function App() {
                       {/* Dropdown Popover (History Only) */}
                       {isRabbaiConvDropdownOpen && (
                         <div
-                          style={{ backgroundColor: '#121216' }}
-                          className="absolute left-0 top-full mt-1.5 w-64 bg-[#121216] border border-[var(--border-default)] rounded-[8px] shadow-[0_12px_32px_rgba(0,0,0,0.8)] p-1.5 z-50 text-[13px] animate-in fade-in zoom-in-95 duration-100"
+                          className="absolute left-0 top-full mt-1.5 w-64 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-[10px] shadow-[0_12px_32px_rgba(0,0,0,0.45)] p-1.5 z-50 text-[13px] origin-top-left animate-in fade-in zoom-in-95 duration-100"
                         >
                           <div className="px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-muted)]">
                             Chat history
                           </div>
 
-                          <div className="max-h-56 overflow-y-auto space-y-0.5 no-scrollbar">
+                          <div className="max-h-56 overflow-y-auto overscroll-contain space-y-0.5 no-scrollbar">
                             {conversations.map(c => {
                               const isActive = c.id === activeConvId;
                               return (
@@ -1237,16 +1334,18 @@ export default function App() {
                   <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
+                      onPointerDown={() => Haptics.light()}
                       onClick={handleCreateNewRabbAiConversation}
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
                       title="New conversation"
                     >
                       <NotePencil size={18} strokeWidth={1.5} />
                     </button>
                     <button
                       type="button"
+                      onPointerDown={() => Haptics.light()}
                       onClick={() => requestViewChange('dashboard')}
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
                       title="Close RabbAi"
                     >
                       <X size={18} strokeWidth={1.5} />
@@ -1259,12 +1358,12 @@ export default function App() {
                   <div className="flex items-center gap-1 min-w-0">
                     <button 
                       type="button"
+                      onPointerDown={() => Haptics.light()}
                       onClick={() => {
-                        Haptics.light();
                         setWalletSearchQuery('');
                         setIsWalletModalOpen(true);
                       }} 
-                      className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] hover:text-[var(--text-secondary)] active:scale-95 transition-colors cursor-pointer min-h-[36px] px-1.5 rounded-[6px]"
+                      className="flex items-center gap-1.5 text-[13.5px] font-medium text-[var(--text-primary)] hover:text-[var(--text-secondary)] active:scale-[0.97] active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer min-h-[44px] px-2 -ml-1 rounded-[8px]"
                       title="Switch wallet"
                     >
                       <WalletIcon size={16} strokeWidth={1.5} className="text-[var(--text-secondary)] shrink-0" />
@@ -1276,15 +1375,15 @@ export default function App() {
                   </div>
 
                   {/* Right: AI Icon and Search Icon */}
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-0.5 shrink-0">
                     {Boolean(data.settings?.enableAiParsing) && (
                       <button 
                         type="button"
+                        onPointerDown={() => Haptics.light()}
                         onClick={() => {
-                          Haptics.light();
                           requestViewChange('rabbai');
                         }}
-                        className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
                         title="Open RabbAi Assistant"
                       >
                         <AiStarIcon size={18} strokeWidth={1.5} />
@@ -1293,14 +1392,14 @@ export default function App() {
 
                     <button
                       type="button"
+                      onPointerDown={() => Haptics.light()}
                       onClick={() => {
-                        Haptics.light();
                         setIsCommandPaletteOpen(true);
                       }}
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-surface-hover)] transition-transform duration-100 ease-out cursor-pointer"
                       title="Quick search (Ctrl+K)"
                     >
-                      <Search size={17} strokeWidth={1.5} />
+                      <Search size={18} strokeWidth={1.5} />
                     </button>
                   </div>
                 </>
@@ -1407,25 +1506,26 @@ export default function App() {
               </div>
             ) : (
               <>
-                {/* Left: Minimal Page Title with Icon */}
-                <div className="flex items-center gap-2">
+                {/* Left: Minimal Single-Line Page Title with Icon */}
+                <div className="flex items-center gap-2 min-w-0 flex-1 pr-3">
                   {(() => {
                     const pageConfig: Record<string, { title: string; icon: React.ElementType }> = {
                       dashboard: { title: 'Overview', icon: LayoutGrid },
                       history: { title: 'Ledger', icon: Activity },
+                      events: { title: 'Events', icon: Calendar },
                       debts: { title: 'Debts & Loans', icon: HandCoins },
-                      analytics: { title: 'Analytics & Trends', icon: TrendingUp },
+                      analytics: { title: 'Analytics', icon: TrendingUp },
                       control: { title: 'Budgets & Categories', icon: Sliders },
                       provisions: { title: 'Upcoming Expenses', icon: Calendar },
                       subscriptions: { title: 'Subscriptions', icon: SpotifyIcon },
-                      identity: { title: 'Profile & Settings', icon: UserCircle },
+                      identity: { title: 'Settings', icon: UserCircle },
                     };
                     const current = pageConfig[view] || { title: 'Overview', icon: LayoutGrid };
                     const IconComp = current.icon;
                     return (
                       <>
-                        <IconComp size={16} className="text-[var(--text-muted)] stroke-[1.5px]" />
-                        <h1 className="text-sm font-medium text-[var(--text-primary)] tracking-tight">
+                        <IconComp size={16} className="text-[var(--text-muted)] stroke-[1.5px] shrink-0" />
+                        <h1 className="text-sm font-medium text-[var(--text-primary)] tracking-tight whitespace-nowrap truncate">
                           {current.title}
                         </h1>
                       </>
@@ -1433,29 +1533,32 @@ export default function App() {
                   })()}
                 </div>
 
-                {/* Right: Utilities (No synced indicator) */}
-                <div className="flex items-center gap-3">
+                {/* Right: Compact Single-Line Utilities */}
+                <div className="flex items-center gap-2 shrink-0">
                   {/* Current Wallet Selector Pill */}
                   <button 
                     onClick={() => {
                       setWalletSearchQuery('');
                       setIsWalletModalOpen(true);
                     }} 
-                    className="flex items-center gap-2 bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface-hover)] active:scale-95 transition-all h-[32px] px-3 rounded-[6px] border border-[var(--border-default)] hover:border-[var(--border-active)] group cursor-pointer"
+                    className="flex items-center gap-1.5 bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface-hover)] active:scale-95 transition-all h-[32px] px-2.5 rounded-[6px] border border-[var(--border-default)] hover:border-[var(--border-active)] group cursor-pointer whitespace-nowrap"
                     title="Switch wallet"
                   >
                     <WalletIcon size={14} strokeWidth={1.5} className="text-[var(--text-muted)] group-hover:text-[var(--text-primary)] transition-colors shrink-0" />
-                    <span className="text-xs font-medium text-[var(--text-primary)]">
+                    <span className="text-xs font-medium text-[var(--text-primary)] max-w-[110px] lg:max-w-[160px] truncate">
                       {data.wallets.find(w => w.id === data.currentWalletId)?.name}
                     </span>
-                    <ChevronDown size={14} className="text-[var(--text-muted)] group-hover:text-[var(--text-primary)] transition-colors" />
+                    <ChevronDown size={13} className="text-[var(--text-muted)] group-hover:text-[var(--text-primary)] transition-colors shrink-0" />
                   </button>
 
                   <button 
                     onClick={() => openAddModal(undefined, TransactionType.EXPENSE)} 
-                    className="btn btn--primary text-[12px] h-[32px] px-3.5 font-medium rounded-[6px] flex items-center gap-1.5 cursor-pointer"
+                    className="btn btn--primary text-[12px] h-[32px] px-3 font-medium rounded-[6px] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    title="Add Transaction"
                   >
-                    <PlusCircle size={15} className="btn__icon" /> Add Transaction
+                    <PlusCircle size={15} className="btn__icon shrink-0" />
+                    <span>Add</span>
+                    <span className="hidden lg:inline">Transaction</span>
                   </button>
                 </div>
               </>
@@ -1469,8 +1572,8 @@ export default function App() {
             view === 'rabbai'
               ? 'max-w-none p-0 m-0 flex flex-col overflow-hidden overflow-x-hidden h-full'
               : isDesktop 
-                ? 'max-w-none px-4 lg:px-8 overflow-y-auto pb-4 no-scrollbar' 
-                : 'max-w-2xl mx-auto px-3.5 overflow-y-auto overflow-x-hidden pt-2 sm:pt-3.5 pb-[calc(20px+env(safe-area-inset-bottom,0px))] no-scrollbar'
+                ? 'max-w-none px-4 lg:px-8 overflow-y-auto overflow-x-hidden pb-4 no-scrollbar' 
+                : 'max-w-2xl mx-auto px-3.5 overflow-y-auto overflow-x-hidden overscroll-contain pt-2 sm:pt-3.5 pb-[calc(20px+env(safe-area-inset-bottom,0px))] no-scrollbar'
           } relative`}
         >
           <ErrorBoundary>
@@ -1516,6 +1619,7 @@ export default function App() {
                         onDeleteTemplate={handleDeleteTemplate}
                         onAddTransaction={handleAddTransaction}
                         onOpenRabbAi={handleOpenRabbAiWithQuery}
+                        onOpenEvents={handleOpenEvents}
                     />
                  )}
                  {view === 'history' && (
@@ -1526,6 +1630,31 @@ export default function App() {
                         formatMoney={formatMoney} 
                         onEditTransaction={openEditModal}
                         isDesktop={true}
+                    />
+                 )}
+                 {view === 'events' && (
+                    <EventsView
+                        data={data}
+                        updateData={updateData}
+                        formatMoney={formatMoney}
+                        onAddTransactionRequest={(t, q) => openAddModal(undefined, t, q)}
+                        onEditTransaction={openEditModal}
+                        initialEventId={focusedEventId}
+                        onClearInitialEvent={() => setFocusedEventId(null)}
+                    />
+                 )}
+                 {view === 'income' && (
+                    <IncomeStreamsView
+                        data={data}
+                        updateData={updateData}
+                        formatMoney={formatMoney}
+                    />
+                 )}
+                 {view === 'goals' && (
+                    <GoalsView
+                        data={data}
+                        updateData={updateData}
+                        formatMoney={formatMoney}
                     />
                  )}
                   {view === 'debts' && (
@@ -1614,12 +1743,13 @@ export default function App() {
                       setRabbaiPendingQuery(q);
                       requestViewChange('rabbai');
                     }}
+                    onOpenEvents={handleOpenEvents}
                   />
                 </div>
               )}
 
               {view === 'history' && (
-                <div className="w-full max-w-full overflow-x-hidden view-transition">
+                <div className="w-full max-w-full view-transition">
                   <div className="h-auto p-0 lg:p-4">
                       <HistoryView 
                           data={data} 
@@ -1632,8 +1762,46 @@ export default function App() {
                 </div>
               )}
 
+              {view === 'events' && (
+                <div className="w-full max-w-full view-transition">
+                  <div className="h-auto p-0 lg:p-4">
+                    <EventsView
+                      data={data}
+                      updateData={updateData}
+                      formatMoney={formatMoney}
+                      onAddTransactionRequest={(t, q) => openAddModal(undefined, t, q)}
+                      onEditTransaction={openEditModal}
+                      initialEventId={focusedEventId}
+                      onClearInitialEvent={() => setFocusedEventId(null)}
+                    />
+                  </div>
+                </div>
+              )}
+              {view === 'income' && (
+                <div className="w-full max-w-full view-transition">
+                  <div className="h-auto p-0 lg:p-4">
+                    <IncomeStreamsView
+                      data={data}
+                      updateData={updateData}
+                      formatMoney={formatMoney}
+                    />
+                  </div>
+                </div>
+              )}
+              {view === 'goals' && (
+                <div className="w-full max-w-full view-transition">
+                  <div className="h-auto p-0 lg:p-4">
+                    <GoalsView
+                      data={data}
+                      updateData={updateData}
+                      formatMoney={formatMoney}
+                    />
+                  </div>
+                </div>
+              )}
+
               {view === 'debts' && (
-                <div className="w-full max-w-full overflow-x-hidden view-transition">
+                <div className="w-full max-w-full view-transition">
                   <div className="h-auto p-0 lg:p-4">
                     <DebtView 
                         data={data} 
@@ -1647,7 +1815,7 @@ export default function App() {
               )}
 
               {view === 'analytics' && (
-                <div className="w-full max-w-full overflow-x-hidden view-transition">
+                <div className="w-full max-w-full view-transition">
                   <div className="h-auto p-0 lg:p-4">
                       <AnalyticsView data={data} updateData={updateData} formatMoney={formatMoney} />
                   </div>
@@ -1655,7 +1823,7 @@ export default function App() {
               )}
 
               {view === 'provisions' && (
-                <div className="w-full max-w-full overflow-x-hidden view-transition">
+                <div className="w-full max-w-full view-transition">
                   <div className="h-auto p-0 lg:p-4">
                       <ProvisioningCenter data={data} updateData={updateData} formatMoney={formatMoney} />
                   </div>
@@ -1663,7 +1831,7 @@ export default function App() {
               )}
 
               {view === 'subscriptions' && (
-                <div className="w-full max-w-full overflow-x-hidden view-transition">
+                <div className="w-full max-w-full view-transition">
                   <div className="h-auto p-0 lg:p-4">
                       <SubscriptionManager data={data} updateData={updateData} formatMoney={formatMoney} />
                   </div>
@@ -1671,7 +1839,7 @@ export default function App() {
               )}
 
               {view === 'identity' && (
-                <div className="w-full max-w-full overflow-x-hidden view-transition">
+                <div className="w-full max-w-full view-transition">
                   <div className="h-auto p-0 lg:p-4">
                       <DesktopIdentity 
                         data={data} 
@@ -1690,7 +1858,7 @@ export default function App() {
               )}
 
               {view === 'control' && (
-                <div className="w-full max-w-full overflow-x-hidden view-transition">
+                <div className="w-full max-w-full view-transition">
                   <div className="h-auto p-0 lg:p-4">
                       <DesktopControl data={data} updateData={updateData} formatMoney={formatMoney} />
                   </div>
@@ -1740,14 +1908,21 @@ export default function App() {
         onClose={() => { setIsAddOpen(false); setEditingTx(null); }} 
         data={data} 
         onAdd={handleAddTransaction} 
+        onAddBatch={handleAddTransactionBatch}
         onEdit={handleEditTransaction}
         onTransfer={handleTransfer} 
         onAddDebt={handleAddDebt} 
         getDateTime={getDateTime} 
-        initialData={addModalData} 
+        initialData={addModalData}
+        initialType={addModalData.type}
+        initialCategory={addModalData.category}
+        initialEventId={addModalData.eventId}
         editingTransaction={editingTx}
         lastUsedCategoryMap={data?.lastUsedCategoryMap || {}}
         onSaveTemplate={handleSaveTemplate}
+        onCreateEvent={(ev) => {
+          updateData({ events: [ev, ...(data.events || [])] });
+        }}
       />
       
       <DeleteConfirmationModal 
@@ -1763,8 +1938,17 @@ export default function App() {
                     tx,
                     expiresAt: Date.now() + 6000
                   });
+                  const nextTrash = [
+                    { ...tx, deletedAt: new Date().toISOString() },
+                    ...(data.deletedTransactions || []).filter(d => d.id !== tx.id)
+                  ].slice(0, 50);
+                  updateData({
+                    transactions: data.transactions.filter(t => t.id !== deleteConfirmation.id),
+                    deletedTransactions: nextTrash
+                  });
+                } else {
+                  updateData({ transactions: data.transactions.filter(t => t.id !== deleteConfirmation.id) });
                 }
-                updateData({ transactions: data.transactions.filter(t => t.id !== deleteConfirmation.id) });
                 setDeleteConfirmation({ isOpen: false, id: null }); 
                 Haptics.light();
             }
@@ -1837,6 +2021,7 @@ export default function App() {
                   setNewWalletName('');
                   setNewWalletCurrency(data.settings.currencySymbol || '$');
                   setNewWalletIsGoal(false);
+                  setNewWalletIncludeInSpendable(true);
                   setNewWalletTarget(0);
                   setNewWalletColor('amber');
                   setIsCreateWalletModalOpen(true);
@@ -1952,6 +2137,23 @@ export default function App() {
                       />
                       <label htmlFor="modalIsGoal" className="text-[13px] font-medium text-[var(--text-primary)] cursor-pointer select-none">Savings Goal</label>
                     </div>
+                    {!newWalletIsGoal && (
+                      <div className="flex items-center justify-between pt-0.5">
+                        <div>
+                          <span className="text-[13px] font-medium text-[var(--text-primary)] block">Include in spendable pool</span>
+                          <span className="text-[11px] text-[var(--text-muted)]">Turn off for dedicated savings accounts</span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={newWalletIncludeInSpendable}
+                          onClick={() => setNewWalletIncludeInSpendable(v => !v)}
+                          className={`toggle-switch ${newWalletIncludeInSpendable ? 'is-active' : ''}`}
+                        >
+                          <div className="toggle-switch-thumb" />
+                        </button>
+                      </div>
+                    )}
                     {newWalletIsGoal && (
                       <input 
                         type="number" 
@@ -2006,7 +2208,8 @@ export default function App() {
                             newWalletIsGoal ? 'GOAL' : 'STANDARD', 
                             newWalletTarget, 
                             newWalletCurrency, 
-                            newWalletColor
+                            newWalletColor,
+                            newWalletIsGoal ? false : newWalletIncludeInSpendable
                           );
                           setIsCreateWalletModalOpen(false);
                         }
@@ -2025,22 +2228,24 @@ export default function App() {
       
       {isUnsavedModalOpen && <UnsavedChangesModal isOpen={isUnsavedModalOpen} onClose={() => setIsUnsavedModalOpen(false)} onConfirm={handleDiscardChanges} />}
       {undoToast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[var(--z-toast,700)] flex items-center gap-3.5 bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-2xl px-4 py-2.5 rounded-[8px] animate-in fade-in slide-in-from-bottom-2 text-[12.5px] text-[var(--text-primary)]">
-          <span className="text-[var(--text-secondary)]">Transaction deleted</span>
+        <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-6 left-1/2 -translate-x-1/2 max-w-[calc(100vw-2rem)] z-[var(--z-toast,700)] flex items-center gap-3.5 bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-2xl px-4 py-2.5 rounded-[10px] animate-in fade-in slide-in-from-bottom-2 text-[13px] text-[var(--text-primary)]">
+          <span className="text-[var(--text-secondary)] truncate">Transaction deleted</span>
           <button
+            type="button"
+            onPointerDown={() => Haptics.light()}
             onClick={handleUndoDelete}
-            className="font-medium text-[var(--accent)] hover:underline cursor-pointer transition-colors"
+            className="font-medium text-[var(--accent)] hover:underline active:opacity-75 cursor-pointer transition-opacity shrink-0 py-1 px-1"
           >
             Undo
           </button>
         </div>
       )}
       {notificationToast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[var(--z-toast,700)] flex items-center gap-2.5 bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-2xl px-4 py-2.5 rounded-[8px] animate-in fade-in slide-in-from-bottom-2 text-[12.5px] text-[var(--text-primary)]">
+        <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-6 left-1/2 -translate-x-1/2 max-w-[calc(100vw-2rem)] z-[var(--z-toast,700)] flex items-center gap-2.5 bg-[var(--bg-surface)] border border-[var(--border-default)] shadow-2xl px-4 py-2.5 rounded-[10px] animate-in fade-in slide-in-from-bottom-2 text-[13px] text-[var(--text-primary)]">
           {notificationToast.type === 'error' && <AlertCircle size={16} className="text-[var(--status-error-fg)] shrink-0" />}
           {notificationToast.type === 'info' && <Info size={16} className="text-[var(--accent)] shrink-0" />}
           {notificationToast.type === 'success' && <Check size={16} className="text-[var(--status-success-fg)] shrink-0" />}
-          <span>{notificationToast.message}</span>
+          <span className="truncate">{notificationToast.message}</span>
         </div>
       )}
       {isStealthActive && <StealthOverlay />}

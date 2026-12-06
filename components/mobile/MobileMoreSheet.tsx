@@ -1,5 +1,4 @@
-import React, { useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import React from 'react';
 import {
   ArrowDownRight,
   Calendar,
@@ -9,10 +8,14 @@ import {
   SignOut,
   Sliders,
   TrendUp,
-  X
+  X,
+  Flag,
+  ChalkboardTeacher,
+  Target
 } from '@phosphor-icons/react';
 import { AppData, ViewState } from '../../types';
 import { Haptics } from '../../services/haptics';
+import { BottomSheet } from '../shared/BottomSheet';
 
 interface MobileMoreSheetProps {
   isOpen: boolean;
@@ -31,18 +34,10 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
   onSelectView,
   onLogout
 }) => {
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
-
-  if (!isOpen) return null;
-
   const items: { id: ViewState; label: string; icon: React.ComponentType<any>; subTab?: string }[] = [
+    { id: 'events', label: 'Events & Occasions', icon: Flag },
+    { id: 'income', label: 'Income Streams', icon: ChalkboardTeacher },
+    { id: 'goals', label: 'Goal Buckets', icon: Target },
     { id: 'debts', label: 'Debts & IOUs', icon: HandCoins },
     { id: 'analytics', label: 'Analytics', icon: Pulse },
     { id: 'control', label: 'Budgets & Categories', icon: Sliders },
@@ -52,32 +47,24 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
   ];
 
   const handleSelect = (view: ViewState, subTab?: string) => {
-    Haptics.light();
     onSelectView(view, subTab);
     onClose();
   };
 
-  return createPortal(
-    <div style={{ zIndex: 9999 }} className="fixed inset-0 flex items-end justify-center">
-      <div
-        className="fixed inset-0 bg-black/75 transition-opacity animate-in fade-in duration-150"
-        onClick={onClose}
-      />
-
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="More navigation"
-        style={{ backgroundColor: 'var(--bg-surface)', borderTopLeftRadius: '14px', borderTopRightRadius: '14px' }}
-        className="relative z-10 w-full max-w-2xl border-t border-x border-[var(--border-default)] px-4 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] space-y-3 animate-in fade-in duration-150"
-        onClick={e => e.stopPropagation()}
-      >
-        <div className="w-9 h-1 rounded-full bg-[var(--border-active)] mx-auto" />
-
+  return (
+    <BottomSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="More navigation"
+      maxWidthClass="max-w-2xl"
+      desktopCentered={false}
+      zIndexClass="z-[var(--z-modal,600)]"
+    >
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-1 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] space-y-3">
         {/* Account Header */}
-        <div className="flex items-center justify-between px-1 pb-2 border-b border-[var(--border-default)]">
+        <div className="flex items-center justify-between px-1 pb-2.5 border-b border-[var(--border-default)]">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-[6px] bg-[var(--bg-subtle)] border border-[var(--border-default)] flex items-center justify-center text-[13px] font-medium text-[var(--text-primary)] shrink-0">
+            <div className="w-9 h-9 rounded-[8px] bg-[var(--bg-subtle)] border border-[var(--border-default)] flex items-center justify-center text-[14px] font-medium text-[var(--text-primary)] shrink-0">
               {data.profile?.name ? data.profile.name.charAt(0).toUpperCase() : 'U'}
             </div>
             <div className="min-w-0">
@@ -92,11 +79,12 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
 
           <button
             type="button"
+            onPointerDown={() => Haptics.light()}
             onClick={onClose}
             aria-label="Close menu"
-            className="w-8 h-8 rounded-[6px] border border-[var(--border-default)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="w-10 h-10 rounded-[8px] border border-[var(--border-default)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 active:bg-[var(--bg-subtle)] transition-transform duration-100 ease-out cursor-pointer shrink-0"
           >
-            <X size={15} strokeWidth={1.5} />
+            <X size={16} strokeWidth={1.5} />
           </button>
         </div>
 
@@ -109,11 +97,12 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
               <button
                 key={item.id}
                 type="button"
+                onPointerDown={() => Haptics.light()}
                 onClick={() => handleSelect(item.id, item.subTab)}
-                className={`h-[48px] px-3 rounded-[8px] border flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+                className={`min-h-[48px] px-3 rounded-[8px] border flex items-center gap-2.5 text-left transition-transform duration-100 ease-out active:scale-[0.97] cursor-pointer ${
                   active
                     ? 'bg-[var(--bg-surface-hover)] border-[var(--border-active)] text-[var(--text-primary)] font-medium'
-                    : 'bg-[var(--bg-page)] border-[var(--border-default)] hover:border-[var(--border-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-page)] border-[var(--border-default)] hover:border-[var(--border-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:bg-[var(--bg-surface-hover)]'
                 }`}
               >
                 <Icon size={17} strokeWidth={1.5} className="shrink-0" />
@@ -127,12 +116,12 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
           <div className="pt-1 border-t border-[var(--border-default)]">
             <button
               type="button"
+              onPointerDown={() => Haptics.light()}
               onClick={() => {
-                Haptics.light();
                 onClose();
                 onLogout();
               }}
-              className="w-full h-[42px] px-3 rounded-[8px] flex items-center justify-between text-[13px] font-medium text-[var(--status-error-fg)] hover:bg-[var(--status-error-bg)] transition-colors cursor-pointer"
+              className="w-full min-h-[44px] px-3 rounded-[8px] flex items-center justify-between text-[13px] font-medium text-[var(--status-error-fg)] hover:bg-[var(--status-error-bg)] active:scale-[0.98] active:bg-[var(--status-error-bg)] transition-transform duration-100 ease-out cursor-pointer"
             >
               <span className="flex items-center gap-2">
                 <SignOut size={16} strokeWidth={1.5} />
@@ -143,7 +132,6 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
           </div>
         )}
       </div>
-    </div>,
-    document.body
+    </BottomSheet>
   );
 };

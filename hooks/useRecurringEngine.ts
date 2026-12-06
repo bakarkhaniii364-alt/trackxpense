@@ -18,7 +18,8 @@ export function useRecurringEngine({ data, updateData }: UseRecurringEngineProps
       let hasChanges = false;
 
       updatedRules = updatedRules.map(rule => {
-        if (!rule.isActive) return rule;
+        // Confirmation-first: only auto-post rules explicitly opted into autoLog === true
+        if (!rule.isActive || rule.autoLog !== true) return rule;
         let nextDue = new Date(rule.nextDueDate);
         let currentRule = { ...rule };
 

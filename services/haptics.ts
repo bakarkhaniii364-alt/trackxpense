@@ -1,42 +1,82 @@
+import { Capacitor } from '@capacitor/core';
+import { Haptics as CapHaptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+
 /**
  * Dynamic Haptic Feedback Utility
- * Uses the Web Vibration API to provide tactile feedback for key interactions.
+ * Uses native @capacitor/haptics (iOS Taptic Engine & Android HapticFeedback) when running in Capacitor,
+ * falling back to the Web Vibration API on Android browsers.
  */
+const isNative = () => {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+};
 
 export const Haptics = {
   /**
-   * Light tap for subtle confirmation (e.g., input focus, small toggle)
+   * Light impact for tactile press / toggle / snap feedback
    */
   light: () => {
-    if ('vibrate' in navigator) {
+    if (isNative()) {
+      CapHaptics.impact({ style: ImpactStyle.Light }).catch(() => {});
+      return;
+    }
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       navigator.vibrate(10);
     }
   },
 
   /**
-   * Medium feedback for standard actions (e.g., successful transaction log)
+   * Selection tick for pickers / segmented controls
+   */
+  selection: () => {
+    if (isNative()) {
+      CapHaptics.selectionChanged().catch(() => {});
+      return;
+    }
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate(8);
+    }
+  },
+
+  /**
+   * Success notification for committed actions (e.g., transaction saved, vault unlocked)
    */
   success: () => {
-    if ('vibrate' in navigator) {
+    if (isNative()) {
+      CapHaptics.notification({ type: NotificationType.Success }).catch(() => {});
+      return;
+    }
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       navigator.vibrate([15, 30, 15]);
     }
   },
 
   /**
-   * Sharp warning for critical events (e.g., budget violation, panic trigger)
+   * Warning notification for budget alerts / destructive confirmations
    */
   warning: () => {
-    if ('vibrate' in navigator) {
-      navigator.vibrate([100, 50, 100]);
+    if (isNative()) {
+      CapHaptics.notification({ type: NotificationType.Warning }).catch(() => {});
+      return;
+    }
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate([40, 40, 40]);
     }
   },
 
   /**
-   * Triple heavy pulse for error states
+   * Error notification for invalid passcode / failed operation
    */
   error: () => {
-    if ('vibrate' in navigator) {
-      navigator.vibrate([200, 100, 200, 100, 200]);
+    if (isNative()) {
+      CapHaptics.notification({ type: NotificationType.Error }).catch(() => {});
+      return;
+    }
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate([60, 40, 60, 40, 60]);
     }
   }
 };
